@@ -1,0 +1,860 @@
+SPDX-License-Identifier: BSD-3-Clause
+Modifications to MAME source files; each hunk follows the license of the file it changes.
+
+diff --git a/src/devices/machine/clps7110.cpp b/src/devices/machine/clps7110.cpp
+index 5c580bf4..8c682e73 100644
+--- a/src/devices/machine/clps7110.cpp
++++ b/src/devices/machine/clps7110.cpp
+@@ -29,7 +29,7 @@
+ 					| LOG_SSP | LOG_TMR | LOG_BUZ | LOG_RTC | LOG_GPIO | LOG_UNKN)
+ #define LOG_ALL_IRQ  (LOG_IRQ | LOG_INT)
+ 
+-#define VERBOSE      (0)
++#define VERBOSE (0)
+ #include "logmacro.h"
+ 
+ 
+@@ -48,6 +48,7 @@ clps711x_device::clps711x_device(const machine_config &mconfig, device_type type
+ 	, m_port_w(*this)
+ 	, m_pcm_in(*this, 0)
+ 	, m_pcm_out(*this)
++	, m_uart_tx(*this)
+ 	, m_id(id)
+ {
+ }
+@@ -94,6 +95,14 @@ void clps711x_device::device_start()
+ 
+ 	save_item(NAME(m_port_data));
+ 	save_item(NAME(m_port_ddr));
++
++	save_item(NAME(m_ubrlcr));
++	save_item(NAME(m_uartrx));
++	save_item(NAME(m_uartrx_head));
++	save_item(NAME(m_uartrx_count));
++	save_item(NAME(m_uartrx_timeout));
++	save_item(NAME(m_uartlines));
++	save_item(NAME(m_uartms));
+ }
+ 
+ void clps711x_device::device_reset()
+@@ -196,6 +205,54 @@ void clps711x_device::check_interrupts()
+ 	m_maincpu->set_input_line(arm7_cpu_device::ARM7_IRQ_LINE, m_int_status & m_int_mask & IRQ_IRQ_MASK ? ASSERT_LINE : CLEAR_LINE);
+ }
+ 
++// UART 中斷：傳送端 FIFO 視為永遠空（UTXINT）；接收端在 FIFO 半滿（8 個位元組）、接收逾時，
++// 或 FIFO 關掉時有資料就發（URXINT）；UART1 的控制線變化發 UMSINT（UMSEOI 清除）。
++// UART interrupts: the TX FIFO is treated as always empty (UTXINT); RX fires at FIFO half full (8 bytes),
++// on receive timeout, or on any data with the FIFO disabled (URXINT); UART1 line changes raise UMSINT.
++void clps711x_device::uart_update_irq()
++{
++	static const int txi[2] = { IRQ_UTXINT1, IRQ_UTXINT2 }, rxi[2] = { IRQ_URXINT1, IRQ_URXINT2 };
++	for (int n = 0; n < 2; n++)
++	{
++		const bool en = uart_enabled(n);
++		const bool fifo = BIT(m_ubrlcr[n], 16);
++		const bool rx = en && m_uartrx_count[n] && (!fifo || m_uartrx_count[n] >= 8 || m_uartrx_timeout[n]);
++		m_int_status = (m_int_status & ~(1U << txi[n])) | (en ? 1U << txi[n] : 0);
++		m_int_status = (m_int_status & ~(1U << rxi[n])) | (rx ? 1U << rxi[n] : 0);
++	}
++	if (m_uartms)
++		m_int_status |= 1U << IRQ_UMSINT;
++	check_interrupts();
++}
++
++void clps711x_device::uart_rx(int n, uint8_t data)
++{
++	if (m_uartrx_count[n] >= 16)
++		return;
++	m_uartrx[n][(m_uartrx_head[n] + m_uartrx_count[n]) & 15] = data;
++	m_uartrx_count[n]++;
++	m_uartrx_timeout[n] = false;
++	uart_update_irq();
++}
++
++void clps711x_device::uart_rx_idle(int n)
++{
++	if (m_uartrx_count[n] && !m_uartrx_timeout[n])
++	{
++		m_uartrx_timeout[n] = true;
++		uart_update_irq();
++	}
++}
++
++void clps711x_device::uart_set_lines(uint8_t lines)
++{
++	if (lines == m_uartlines)
++		return;
++	m_uartlines = lines;
++	m_uartms = true;
++	uart_update_irq();
++}
++
+ 
+ TIMER_CALLBACK_MEMBER(clps711x_device::update_timer)
+ {
+@@ -329,6 +386,14 @@ uint32_t clps711x_device::periphs_r(offs_t offset, uint32_t mem_mask)
+ 		data = m_sysflg1 | (m_rtcdiv << 16);
+ 		data |= (m_codec_rx.empty() ? 1 : 0) << 24;
+ 		data |= (m_codec_tx.full()  ? 1 : 0) << 25;
++		// 線路：m_uartlines bit0=CTS、bit1=DSR、bit2=DCD（1 = 有訊號）。
++		// Series 5 的 bit 8（CTS）和 bit 10（DCD）是低態有效、bit 9（DSR）是高態有效。
++		// lines: m_uartlines bit0=CTS, bit1=DSR, bit2=DCD (1 = asserted).
++		// On the Series 5 bit 8 (CTS) and bit 10 (DCD) are active low, bit 9 (DSR) is active high.
++		data |= (BIT(m_uartlines, 0) ? 0 : 1) << 8;
++		data |= (BIT(m_uartlines, 1) ? 1 : 0) << 9;
++		data |= (BIT(m_uartlines, 2) ? 0 : 1) << 10;
++		data |= (m_uartrx_count[0] ? 0 : 1) << 22;           // URXFE1（UTXFF1、UBUSY1 恆為 0 / always 0）
+ 		//data |= (1 << 1);
+ 		//data |= (1 << 8);
+ 		//data |= (1 << 24);
+@@ -382,9 +447,11 @@ uint32_t clps711x_device::periphs_r(offs_t offset, uint32_t mem_mask)
+ 		break;
+ 	case REG_UARTDR1:
+ 		data = 0;
++		if (m_uartrx_count[0]) { data = m_uartrx[0][m_uartrx_head[0]]; m_uartrx_head[0] = (m_uartrx_head[0] + 1) & 15; m_uartrx_count[0]--; uart_update_irq(); }
+ 		LOGMASKED(LOG_UART, "%s: read  UARTDR1 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UBRLCR1:
++		data = m_ubrlcr[0];
+ 		LOGMASKED(LOG_UART, "%s: read  UBRLCR1 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_SYNCIO:
+@@ -410,8 +477,8 @@ uint32_t clps711x_device::periphs_r(offs_t offset, uint32_t mem_mask)
+ 		LOGMASKED(LOG_TMR, "%s: read  SYSCON2 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_SYSFLG2:
++		data = (m_uartrx_count[1] ? 0 : 1) << 22;            // URXFE2
+ 		LOGMASKED(LOG_TMR, "%s: read  SYSFLG2 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+-		data = 0;
+ 		break;
+ 	case REG_INTSR2:
+ 		data = m_int_status >> 16;
+@@ -423,9 +490,11 @@ uint32_t clps711x_device::periphs_r(offs_t offset, uint32_t mem_mask)
+ 		break;
+ 	case REG_UARTDR2:
+ 		data = 0;
++		if (m_uartrx_count[1]) { data = m_uartrx[1][m_uartrx_head[1]]; m_uartrx_head[1] = (m_uartrx_head[1] + 1) & 15; m_uartrx_count[1]--; uart_update_irq(); }
+ 		LOGMASKED(LOG_UART, "%s: read  UARTDR2 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UBRLCR2:
++		data = m_ubrlcr[1];
+ 		LOGMASKED(LOG_UART, "%s: read  UBRLCR2 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 
+@@ -541,6 +610,7 @@ void clps711x_device::periphs_w(offs_t offset, uint32_t data, uint32_t mem_mask)
+ 			m_buz_cb(BIT(data, 9));
+ 		}
+ 		m_syscon[0] = data;
++		uart_update_irq();                          // UART1EN 可能改了 / UART1EN may have changed
+ 		LOGMASKED(LOG_LCD, "%s: write SYSCON1 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_MEMCFG1:
+@@ -592,9 +662,12 @@ void clps711x_device::periphs_w(offs_t offset, uint32_t data, uint32_t mem_mask)
+ 		break;
+ 	case REG_UARTDR1:
+ 		LOGMASKED(LOG_UART, "%s: write UARTDR1 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		m_uart_tx[0](data & 0xff);
+ 		break;
+ 	case REG_UBRLCR1:
+ 		LOGMASKED(LOG_UART, "%s: write UBRLCR1 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		m_ubrlcr[0] = data;
++		uart_update_irq();
+ 		break;
+ 	case REG_SYNCIO:
+ 		LOGMASKED(LOG_PWR, "%s: write SYNCIO  = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+@@ -649,6 +722,7 @@ void clps711x_device::periphs_w(offs_t offset, uint32_t data, uint32_t mem_mask)
+ 		break;
+ 	case REG_UMSEOI:
+ 		LOGMASKED(LOG_INT, "%s: write UMSEOI  = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		m_uartms = false;                           // 數據機狀態中斷清掉 / modem status interrupt cleared
+ 		m_int_status &= ~(1 << IRQ_UMSINT);
+ 		check_interrupts();
+ 		break;
+@@ -670,6 +744,7 @@ void clps711x_device::periphs_w(offs_t offset, uint32_t data, uint32_t mem_mask)
+ 		break;
+ 	case REG_SYSCON2:
+ 		m_syscon[1] = data;
++		uart_update_irq();                          // UART2EN 可能改了 / UART2EN may have changed
+ 		LOGMASKED(LOG_TMR, "%s: write SYSCON2 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_INTMR2:
+@@ -680,9 +755,12 @@ void clps711x_device::periphs_w(offs_t offset, uint32_t data, uint32_t mem_mask)
+ 		break;
+ 	case REG_UARTDR2:
+ 		LOGMASKED(LOG_UART, "%s: write UARTDR2 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		m_uart_tx[1](data & 0xff);
+ 		break;
+ 	case REG_UBRLCR2:
+ 		LOGMASKED(LOG_UART, "%s: write UBRLCR2 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		m_ubrlcr[1] = data;
++		uart_update_irq();
+ 		break;
+ 	case REG_KBDEOI:
+ 		LOGMASKED(LOG_INT, "%s: write KBDEOI  = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+diff --git a/src/devices/machine/clps7110.h b/src/devices/machine/clps7110.h
+index 55204893..30503ed2 100644
+--- a/src/devices/machine/clps7110.h
++++ b/src/devices/machine/clps7110.h
+@@ -43,6 +43,14 @@ public:
+ 
+ 	auto pcm_in() { return m_pcm_in.bind(); }
+ 	auto pcm_out() { return m_pcm_out.bind(); }
++	template <unsigned N> auto uart_tx() { return m_uart_tx[N].bind(); }   // 送出的位元組 / transmitted bytes
++
++	// UART 接收端（給序列埠橋接用）/ UART receive side (for a serial bridge)
++	void uart_rx(int n, uint8_t data);
++	bool uart_rx_room(int n) const { return m_uartrx_count[n] < 16; }      // 16 位元組 FIFO / 16-byte FIFO
++	void uart_rx_idle(int n);                                              // 線路閒置（接收逾時）/ line idle
++	bool uart_enabled(int n) const { return BIT(m_syscon[n], 8); }        // SYSCONx.UARTEN
++	void uart_set_lines(uint8_t lines);                                   // UART1：bit0 CTS、bit1 DSR、bit2 DCD
+ 
+ 	void extfiq_w(int state);
+ 	void eint1_w(int state);
+@@ -68,6 +76,7 @@ private:
+ 	TIMER_CALLBACK_MEMBER(update_codec);
+ 
+ 	void check_interrupts();
++	void uart_update_irq();
+ 
+ 	// CL-PS7110/CL-PS7111
+ 	static constexpr uint16_t REG_PADR  = 0x0000; // Port A Data register
+@@ -179,6 +188,7 @@ private:
+ 
+ 	devcb_read8 m_pcm_in;
+ 	devcb_write8 m_pcm_out;
++	devcb_write8::array<2> m_uart_tx;
+ 
+ 	emu_timer *m_timer[2];
+ 	emu_timer *m_rtc_ticker;
+@@ -215,6 +225,13 @@ private:
+ 
+ 	util::fifo<uint8_t, 16> m_codec_rx;
+ 	util::fifo<uint8_t, 16> m_codec_tx;
++
++	uint32_t m_ubrlcr[2]{};
++	uint8_t m_uartrx[2][16]{};
++	uint8_t m_uartrx_head[2]{}, m_uartrx_count[2]{};
++	bool m_uartrx_timeout[2]{};
++	uint8_t m_uartlines = 0;      // 開機時沒接線 / no cable at power-on
++	bool m_uartms = false;
+ };
+ 
+ 
+diff --git a/src/mame/psion/psion5.cpp b/src/mame/psion/psion5.cpp
+index 717612fc..9d469cbf 100644
+--- a/src/mame/psion/psion5.cpp
++++ b/src/mame/psion/psion5.cpp
+@@ -15,6 +15,7 @@
+ #include "etna.h"
+ 
+ #include "bus/pccard/ataflash.h"
++#include "imagedev/bitbngr.h"
+ #include "cpu/arm7/arm7.h"
+ #include "machine/adc1213x.h"
+ #include "machine/clps7110.h"
+@@ -47,6 +48,7 @@ public:
+ 		, m_screen(*this, "screen")
+ 		, m_palette(*this, "palette")
+ 		, m_buzzer(*this, "buzzer")
++		, m_serial(*this, "serial")
+ 		, m_codec(*this, "codec")
+ 		, m_mic(*this, "mic")
+ 		, m_touchx(*this, "TOUCHX")
+@@ -73,6 +75,8 @@ private:
+ 
+ 	uint8_t keyboard_r();
+ 	void portb_w(uint8_t data);
++	void portc_w(uint8_t data);
++	uint8_t m_portc = 0;
+ 	void portd_w(uint8_t data);
+ 	uint16_t adc_r(offs_t offset);
+ 	uint8_t etna_porta_r();
+@@ -89,6 +93,15 @@ private:
+ 	required_device<screen_device> m_screen;
+ 	required_device<palette_device> m_palette;
+ 	required_device<speaker_sound_device> m_buzzer;
++	optional_device<bitbanger_device> m_serial;
++
++	// 序列埠橋接（同 psion5mx.cpp）/ serial bridge (same as psion5mx.cpp)
++	TIMER_CALLBACK_MEMBER(serial_poll);
++	emu_timer *m_serial_poll = nullptr;
++	int m_serial_idle = 0;
++	int m_serial_lines_tick = 0;
++	int m_serial_lines_last = -1;
++	int m_serial_cps = 11520;
+ 	optional_device<psion_codec_device> m_codec;
+ 	optional_device<microphone_device> m_mic;
+ 	required_ioport m_touchx;
+@@ -145,6 +158,50 @@ void psion5_state::machine_start()
+ 	save_item(NAME(m_kbd_scan));
+ 	save_item(NAME(m_volume));
+ 	save_item(NAME(m_amp_enable));
++
++	// 序列埠輪詢：WIND_SERIAL_CPS 每秒字元數、WIND_SERIAL_LINES 線路狀態檔（同 5mx）
++	// serial polling: WIND_SERIAL_CPS chars/s, WIND_SERIAL_LINES line-state file (same as the 5mx)
++	m_serial_poll = timer_alloc(FUNC(psion5_state::serial_poll), this);
++	save_item(NAME(m_portc));
++	{
++		const char *cps = std::getenv("WIND_SERIAL_CPS");
++		m_serial_cps = int(cps ? std::max(10L, std::strtol(cps, nullptr, 0)) : 11520L);
++		const attotime t = attotime::from_hz(u32(m_serial_cps));
++		m_serial_poll->adjust(t, 0, t);
++	}
++}
++
++TIMER_CALLBACK_MEMBER(psion5_state::serial_poll)
++{
++	if (!m_serial)
++		return;
++	const int n = m_soc->uart_enabled(1) && !m_soc->uart_enabled(0) ? 1 : 0;
++	uint8_t b;
++	if (m_soc->uart_rx_room(n) && m_serial->input(&b, 1))
++	{
++		m_soc->uart_rx(n, b);
++		m_serial_idle = 0;
++	}
++	else if (++m_serial_idle == 4)   // 約 4 個字元時間沒資料 = 接收逾時 / ~4 idle character times = receive timeout
++		m_soc->uart_rx_idle(n);
++
++	if (++m_serial_lines_tick >= m_serial_cps / 10)
++	{
++		m_serial_lines_tick = 0;
++		if (const char *path = std::getenv("WIND_SERIAL_LINES"))
++		{
++			if (FILE *f = std::fopen(path, "r"))
++			{
++				const int c = std::fgetc(f);
++				std::fclose(f);
++				if (c != m_serial_lines_last)
++				{
++					m_serial_lines_last = c;
++					m_soc->uart_set_lines((c == '1') ? 0x07 : 0x00);   // 只有寫 1 才算接上 / only "1" means connected
++				}
++			}
++		}
++	}
+ }
+ 
+ void psion5_state::machine_reset()
+@@ -173,6 +230,15 @@ void psion5_state::portb_w(uint8_t data)
+ 	m_eeprom->clk_write(BIT(data, 1));
+ }
+ 
++// 埠 C：bit0 = RS-232 RTS、bit1 = DTR（低態有效）；Remote link 傳輸時 RTS 不會變
++// port C: bit0 = RS-232 RTS, bit1 = DTR (active low); RTS never changes during Remote link transfers
++void psion5_state::portc_w(uint8_t data)
++{
++	if ((data ^ m_portc) & 0x03)
++		logerror("portc %02x -> %02x (RTS %d DTR %d)\n", m_portc, data, BIT(data, 0), BIT(data, 1));
++	m_portc = data;
++}
++
+ void psion5_state::portd_w(uint8_t data)
+ {
+ 	m_codec->pdn_w(BIT(data, 0)); // CODEN
+@@ -388,9 +456,14 @@ void psion5_state::psion5(machine_config &config)
+ 	m_maincpu->set_addrmap(AS_PROGRAM, &psion5_state::s5_map);
+ 
+ 	CLPS7110(config, m_soc, 3.6864_MHz_XTAL, m_maincpu);
++	// 序列埠：兩個 UART 傳出的位元組都送到 bitbanger / serial port: both UARTs transmit to the bitbanger
++	BITBANGER(config, m_serial, 0);
++	m_soc->uart_tx<0>().set([this] (uint8_t data) { m_serial->output(data); });
++	m_soc->uart_tx<1>().set([this] (uint8_t data) { m_serial->output(data); });
+ 	m_soc->lcd_dma_cb().set(m_ram, FUNC(ram_device::read));
+ 	m_soc->porta_r().set(FUNC(psion5_state::keyboard_r));
+ 	m_soc->portb_w().set(FUNC(psion5_state::portb_w));
++	m_soc->portc_w().set(FUNC(psion5_state::portc_w));
+ 	//m_soc->portc_w().set(FUNC(psion5_state::backlight_w)).bit(4);
+ 	//m_soc->portd_r().set_constant(0x80); // CF fail (active low)
+ 	m_soc->portd_w().set(FUNC(psion5_state::portd_w));
+diff --git a/src/mame/psion/psion5mx.cpp b/src/mame/psion/psion5mx.cpp
+index b1f52088..9a367f1d 100644
+--- a/src/mame/psion/psion5mx.cpp
++++ b/src/mame/psion/psion5mx.cpp
+@@ -16,11 +16,13 @@
+ ****************************************************************************/
+ 
+ #include "emu.h"
++#include <cstdlib>
+ #include "codec.h"
+ #include "etna.h"
+ #include "windermere.h"
+ 
+ #include "bus/pccard/ataflash.h"
++#include "imagedev/bitbngr.h"
+ #include "cpu/arm7/arm7.h"
+ #include "imagedev/snapquik.h"
+ //#include "machine/bq2018.h"
+@@ -52,6 +54,7 @@ public:
+ 		, m_windermere(*this, "windermere")
+ 		, m_etna(*this, "etna")
+ 		, m_pccard(*this, "pccard")
++		, m_serial(*this, "serial")
+ 		, m_ram(*this, "ram")
+ 		, m_nvram(*this, "nvram")
+ 		, m_eeprom(*this, "eeprom")
+@@ -63,6 +66,7 @@ public:
+ 		, m_touchx(*this, "TOUCHX")
+ 		, m_touchy(*this, "TOUCHY")
+ 		, m_touch(*this, "TOUCH")
++		, m_config(*this, "CONFIG")
+ 		, m_kbd_cols(*this, "COL%u", 0U)
+ 	{
+ 	}
+@@ -110,7 +114,9 @@ private:
+ 
+ 	uint8_t keyboard_r();
+ 	void portb_w(uint8_t data);
++	void portc_w(uint8_t data);
+ 	void portd_w(uint8_t data);
++	uint8_t m_portc = 0;
+ 	uint16_t ads7843_r(offs_t offset);
+ 	uint8_t etna_porta_r();
+ 	void etna_porta_w(uint8_t data);
+@@ -120,6 +126,13 @@ private:
+ 	required_device<windermere_device> m_windermere;
+ 	optional_device<etna_device> m_etna;
+ 	optional_device<pccard_slot_device> m_pccard;
++	optional_device<bitbanger_device> m_serial;   // 序列埠（位元組層級，-bitb socket.host:port）
++	emu_timer *m_serial_poll = nullptr;
++	int m_serial_idle = 0;
++	int m_serial_lines_tick = 0;
++	int m_serial_lines_last = -1;
++	int m_serial_cps = 11520;
++	TIMER_CALLBACK_MEMBER(serial_poll);
+ 	required_device<ram_device> m_ram;
+ 	required_device<nvram_device> m_nvram;
+ 	required_device<eeprom_serial_93cxx_device> m_eeprom;
+@@ -131,6 +144,7 @@ private:
+ 	required_ioport m_touchx;
+ 	required_ioport m_touchy;
+ 	required_ioport m_touch;
++	required_ioport m_config;
+ 	required_ioport_array<8> m_kbd_cols;
+ 
+ 	uint8_t m_kbd_scan = 0;
+@@ -235,6 +249,13 @@ void psion5mx_state::init_mako()
+ 
+ void psion5mx_state::machine_start()
+ {
++	m_serial_poll = timer_alloc(FUNC(psion5mx_state::serial_poll), this);
++	{
++		const char *cps = std::getenv("WIND_SERIAL_CPS");
++		m_serial_cps = int(cps ? std::max(10L, std::strtol(cps, nullptr, 0)) : 11520L);
++		const attotime t = attotime::from_hz(u32(m_serial_cps));
++		m_serial_poll->adjust(t, 0, t);
++	}
+ 	// install ROM (mirroring is essential for size detection)
+ 	if (!memregion("flash")) // not PRO
+ 	{
+@@ -278,6 +299,12 @@ void psion5mx_state::machine_start()
+ void psion5mx_state::machine_reset()
+ {
+ 	m_kbd_scan = 0;
++
++	// 機器設定選了測試治具就讓 CTS/DSR/DCD 開機時接上（會進 BIST）/ test jig configured: lines up at power-on (BIST)
++	const uint8_t lines = BIT(m_config->read(), 0) ? 0x07 : 0x00;
++	m_windermere->uart_set_lines(0, lines);
++	m_windermere->uart_set_lines(1, lines);
++	m_serial_lines_last = -1;
+ }
+ 
+ 
+@@ -301,6 +328,15 @@ void psion5mx_state::portb_w(uint8_t data)
+ 	m_eeprom->clk_write(BIT(data, 1));
+ }
+ 
++// 埠 C：bit0 = RS-232 RTS、bit1 = DTR、bit3/bit5 = UART 電源（依 WindEmu 的對照）
++// Port C: bit0 = RS-232 RTS, bit1 = DTR, bit3/bit5 = UART power (per WindEmu's mapping)
++void psion5mx_state::portc_w(uint8_t data)
++{
++	if ((data ^ m_portc) & 0x2b)
++		logerror("portc %02x -> %02x (RTS %d DTR %d)\n", m_portc, data, BIT(data, 0), BIT(data, 1));
++	m_portc = data;
++}
++
+ void psion5mx_state::portd_w(uint8_t data)
+ {
+ 	m_codec->pdn_w(BIT(data, 0)); // CODEN
+@@ -411,6 +447,13 @@ INPUT_CHANGED_MEMBER(psion5mx_state::touch_down)
+ }
+ 
+ INPUT_PORTS_START( psion5mx )
++	// 開機時序列埠的狀態：接著工廠測試治具（CTS/DSR/DCD 都接上）時，EPOC 會進入內建自我測試（BIST）
++	// Serial port state at power-on: with the factory test jig (CTS/DSR/DCD asserted) EPOC enters BIST
++	PORT_START("CONFIG")
++	PORT_CONFNAME(0x01, 0x00, "Serial port at power-on")
++	PORT_CONFSETTING(0x00, "No cable")
++	PORT_CONFSETTING(0x01, "Factory test jig (BIST)")
++
+ 	PORT_START("TOUCHX")
+ 	PORT_BIT(0xfff, 0x800, IPT_LIGHTGUN_X) PORT_CROSSHAIR(X, 1.0, 0.0, 0) PORT_MINMAX(50,3990) PORT_SENSITIVITY(25) PORT_KEYDELTA(13)
+ 
+@@ -592,6 +635,7 @@ void psion5mx_state::windermere(machine_config &config)
+ 	m_windermere->lcd_dma_cb().set(m_ram, FUNC(ram_device::read));
+ 	m_windermere->porta_r().set(FUNC(psion5mx_state::keyboard_r));
+ 	m_windermere->portb_w().set(FUNC(psion5mx_state::portb_w));
++	m_windermere->portc_w().set(FUNC(psion5mx_state::portc_w));
+ 	//m_windermere->portc_w().set(m_eeprom, FUNC(eeprom_serial_93cxx_device::pre_write)).bit(7);
+ 	m_windermere->portd_w().set(FUNC(psion5mx_state::portd_w));
+ 	m_windermere->pcm_in().set(m_codec, FUNC(psion_codec_device::pcm_out));
+@@ -623,6 +667,12 @@ void psion5mx_state::windermere(machine_config &config)
+ 	SPEAKER_SOUND(config, m_buzzer).add_route(ALL_OUTPUTS, "mono", 1.0);
+ 
+ 	EEPROM_93C46_16BIT(config, m_eeprom); // 93CS46
++
++	// 序列埠：兩個 UART 傳出的位元組都送到 bitbanger，收到的送給有開啟的 UART
++	// Serial port for every Windermere machine (5mx, Revo, MC218...): both UARTs transmit to the bitbanger
++	BITBANGER(config, m_serial, 0);
++	m_windermere->uart_tx<0>().set([this] (uint8_t data) { m_serial->output(data); });
++	m_windermere->uart_tx<1>().set([this] (uint8_t data) { m_serial->output(data); });
+ }
+ 
+ 
+@@ -632,13 +682,14 @@ void psion5mx_state::psion5mx(machine_config &config)
+ 
+ 	config.set_default_layout(layout_psion5mx);
+ 
+-	m_windermere->portd_r().set_constant(0x80); // CF_FL
++	m_windermere->portd_r().set([] () -> uint8_t { const char *v = std::getenv("WIND_PORTD"); return v ? uint8_t(std::strtol(v, nullptr, 0)) : 0x80; }); // CF_FL (DIME experiment)
+ 
+ 	ETNA(config, m_etna);
+ 	m_etna->porta_r().set(FUNC(psion5mx_state::etna_porta_r));
+ 	m_etna->porta_w().set(FUNC(psion5mx_state::etna_porta_w));
+ 
+ 	PCCARD_SLOT(config, m_pccard, pcmcia_devices, "cf");
++
+ 	//m_pccard->cd1().set(m_etna, FUNC(etna_device::write_pcm_cd1<0>));
+ 	//m_pccard->cd2().set(m_etna, FUNC(etna_device::write_pcm_cd2<0>));
+ 	//m_pccard->bvd1().set(m_etna, FUNC(etna_device::write_pcm_bvd1<0>));
+@@ -882,3 +933,50 @@ COMP( 2000, mc218_de,      mc218,     0,      mc218,     psion5mx_de,  psion5mx_
+ COMP( 2000, mc218_fr,      mc218,     0,      mc218,     psion5mx_fr,  psion5mx_state, init_mc218,    "Ericsson",   "MC 218 (French)",            MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE )
+ COMP( 2001, psion618c,     revo,      0,      psion618c, psion618c,    psion5mx_state, init_revo,     "Psion",      "Psion 618C",                 MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE )
+ COMP( 2001, conan,         0,         0,      conan,     revo,         psion5mx_state, init_revo,     "Psion",      "Conan (prototype)",          MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE )
++
++TIMER_CALLBACK_MEMBER(psion5mx_state::serial_poll)
++{
++	// 依實際線路速度每個字元時間收 1 個位元組（環境變數 WIND_SERIAL_CPS，預設 11520 = 115200 鮑）；
++	// FIFO 滿時不讀，讓 socket 端緩衝。太快會讓 EPOC 的接收緩衝溢位、連線一直重設。
++	// One byte per character time at the real line rate (env WIND_SERIAL_CPS, default 11520 = 115200 baud).
++	// Stop reading while the FIFO is full. Feeding faster overflows EPOC's receive buffer and the link keeps resetting.
++	if (!m_serial)
++		return;
++	const int n = m_windermere->uart_enabled(1) && !m_windermere->uart_enabled(0) ? 1 : 0;
++	uint8_t b;
++	if (m_windermere->uart_rx_room(n) && m_serial->input(&b, 1))
++	{
++		m_windermere->uart_rx(n, b);
++		m_serial_idle = 0;
++	}
++	else if (++m_serial_idle == 4)   // 約 4 個字元時間沒資料 = 接收逾時 / ~4 idle character times = receive timeout
++		m_windermere->uart_rx_idle(n);
++
++	// 約每 0.1 秒讀一次線路狀態檔（WIND_SERIAL_LINES，內容 0 或 1：對方 DTR），套到 DSR/DCD/CTS
++	// About every 0.1 s read the line-state file (WIND_SERIAL_LINES, "0" or "1" = far-end DTR) into DSR/DCD/CTS
++	if (++m_serial_lines_tick >= m_serial_cps / 10)
++	{
++		m_serial_lines_tick = 0;
++		if (FILE *f = std::fopen("/tmp/wind_dump", "r"))   // 除錯：有這個檔就倒出 UART 紀錄 / debug trigger
++		{
++			std::fclose(f);
++			std::remove("/tmp/wind_dump");
++			m_windermere->uart_trace_dump();
++		}
++		if (const char *path = std::getenv("WIND_SERIAL_LINES"))
++		{
++			if (FILE *f = std::fopen(path, "r"))
++			{
++				const int c = std::fgetc(f);
++				std::fclose(f);
++				if (c != m_serial_lines_last)       // 檔案內容變了才套用 / apply only when the file changes
++				{
++					m_serial_lines_last = c;
++					const uint8_t lines = (c == '1') ? 0x07 : 0x00;   // 只有寫 1 才算接上 / only "1" means connected
++					m_windermere->uart_set_lines(0, lines);
++					m_windermere->uart_set_lines(1, lines);
++				}
++			}
++		}
++	}
++}
+diff --git a/src/mame/psion/windermere.cpp b/src/mame/psion/windermere.cpp
+index f642e6b3..83a07e55 100644
+--- a/src/mame/psion/windermere.cpp
++++ b/src/mame/psion/windermere.cpp
+@@ -38,12 +38,13 @@
+ #define LOG_GPIO  (1U << 14)
+ #define LOG_KBD   (1U << 15)
+ #define LOG_UART  (1U << 16)
++#define LOG_UARTCON (1U << 17)   // 只記 UART 開關 / UART enable/disable only
+ 
+ #define LOG_ALL   (LOG_UNKN | LOG_DRAM | LOG_LCD | LOG_PWR | LOG_EOI | LOG_CODEC \
+ 				| LOG_SSP | LOG_TIMER | LOG_BUZ | LOG_RTC | LOG_GPIO | LOG_KBD | LOG_UART)
+ #define LOG_ALL_IRQ  (LOG_IRQ | LOG_EOI | LOG_INT)
+ 
+-#define VERBOSE   (0)
++#define VERBOSE   (LOG_UARTCON)
+ #include "logmacro.h"
+ 
+ 
+@@ -61,6 +62,7 @@ windermere_device::windermere_device(const machine_config &mconfig, const char *
+ 	, m_port_w(*this)
+ 	, m_pcm_in(*this, 0)
+ 	, m_pcm_out(*this)
++	, m_uart_tx(*this)
+ {
+ }
+ 
+@@ -86,6 +88,10 @@ void windermere_device::device_start()
+ 
+ 	save_item(NAME(m_uartfcr));
+ 	save_item(NAME(m_uartcon));
++	save_item(NAME(m_uartintm));
++	save_item(NAME(m_uartrx));
++	save_item(NAME(m_uartrx_head));
++	save_item(NAME(m_uartrx_count));
+ 
+ 	save_item(NAME(m_lcd_base_addr));
+ 	save_item(NAME(m_lcd_control));
+@@ -380,6 +386,8 @@ uint32_t windermere_device::periphs_r(offs_t offset, uint32_t mem_mask)
+ 		break;
+ 
+ 	case REG_UART1DR:
++		data = 0;
++		if (m_uartrx_count[0]) { data = m_uartrx[0][m_uartrx_head[0]]; m_uartrx_head[0] = (m_uartrx_head[0] + 1) & 0xff; m_uartrx_count[0]--; uart_update_irq(0); }
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART1DR = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART1FCR:
+@@ -394,20 +402,26 @@ uint32_t windermere_device::periphs_r(offs_t offset, uint32_t mem_mask)
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART1CON = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART1FLG:
+-		data = 0x10;
++		data = (m_uartrx_count[0] ? 0 : 0x10) | m_uartlines[0];   // RXFE + CTS/DSR/DCD
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART1FLG = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART1INT:
++		data = uart_raw_int(0);
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART1INT = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART1INTM:
++		data = m_uartintm[0];
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART1INTM = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART1INTR:
++		data = uart_raw_int(0) & m_uartintm[0];
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART1INTR = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 
+ 	case REG_UART2DR:
++		data = 0;
++		if (m_uartrx_count[1]) { data = m_uartrx[1][m_uartrx_head[1]]; m_uartrx_head[1] = (m_uartrx_head[1] + 1) & 0xff; m_uartrx_count[1]--; uart_update_irq(1); }
++		trace(1, 1, data);
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART2DR = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART2FCR:
+@@ -422,16 +436,22 @@ uint32_t windermere_device::periphs_r(offs_t offset, uint32_t mem_mask)
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART2CON = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART2FLG:
+-		data = 0x10;
++		data = (m_uartrx_count[1] ? 0 : 0x10) | m_uartlines[1];   // RXFE + CTS/DSR/DCD
++		trace(1, 2, data);
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART2FLG = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART2INT:
++		data = uart_raw_int(1);
++		trace(1, 4, data);
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART2INT = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART2INTM:
++		data = m_uartintm[1];
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART2INTM = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART2INTR:
++		data = uart_raw_int(1) & m_uartintm[1];
++		trace(1, 3, data);
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART2INTR = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 
+@@ -691,6 +711,7 @@ void windermere_device::periphs_w(offs_t offset, uint32_t data, uint32_t mem_mas
+ 
+ 	case REG_UART1DR:
+ 		LOGMASKED(LOG_UART, "%s: peripheral write UART1DR = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		m_uart_tx[0](data & 0xff);
+ 		break;
+ 	case REG_UART1FCR:
+ 		LOGMASKED(LOG_UART, "%s: peripheral write UART1FCR = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+@@ -700,17 +721,28 @@ void windermere_device::periphs_w(offs_t offset, uint32_t data, uint32_t mem_mas
+ 		LOGMASKED(LOG_UART, "%s: peripheral write UART1BR = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART1CON:
+-		LOGMASKED(LOG_UART, "%s: peripheral write UART1CON = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		LOGMASKED(LOG_UARTCON, "%s: peripheral write UART1CON = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		m_uartcon[0] = data;
++		uart_update_irq(0);
++		break;
++	case REG_UART1INT:
++		LOGMASKED(LOG_UART, "%s: peripheral write UART1INT = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		m_uartms[0] = false;   // 清除數據機狀態中斷 / clear modem status interrupt
++		uart_update_irq(0);
+ 		break;
+ 	case REG_UART1INTM:
+ 		LOGMASKED(LOG_UART, "%s: peripheral write UART1INTM = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		m_uartintm[0] = data & 0x07;
++		uart_update_irq(0);
+ 		break;
+ 
+ 	case REG_UART2DR:
++		trace(1, 8, data);
+ 		LOGMASKED(LOG_UART, "%s: peripheral write UART2DR = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		m_uart_tx[1](data & 0xff);
+ 		break;
+ 	case REG_UART2FCR:
++		trace(1, 11, data);
+ 		LOGMASKED(LOG_UART, "%s: peripheral write UART2FCR = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		m_uartfcr[1] = data;
+ 		break;
+@@ -718,14 +750,22 @@ void windermere_device::periphs_w(offs_t offset, uint32_t data, uint32_t mem_mas
+ 		LOGMASKED(LOG_UART, "%s: peripheral write UART2BR = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART2CON:
+-		LOGMASKED(LOG_UART, "%s: peripheral write UART2CON = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		trace(1, 6, data);
++		LOGMASKED(LOG_UARTCON, "%s: peripheral write UART2CON = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		m_uartcon[1] = data;
++		uart_update_irq(1);
+ 		break;
+ 	case REG_UART2INT:
++		trace(1, 7, data);
+ 		LOGMASKED(LOG_UART, "%s: peripheral write UART2INT = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		m_uartms[1] = false;   // 清除數據機狀態中斷 / clear modem status interrupt
++		uart_update_irq(1);
+ 		break;
+ 	case REG_UART2INTM:
++		trace(1, 5, data);
+ 		LOGMASKED(LOG_UART, "%s: peripheral write UART2INTM = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		m_uartintm[1] = data & 0x07;
++		uart_update_irq(1);
+ 		break;
+ 
+ 	case REG_PUMPCON:
+@@ -959,6 +999,72 @@ void windermere_device::periphs_w(offs_t offset, uint32_t data, uint32_t mem_mas
+ //  LCD Controller
+ //-------------------------------------------------
+ 
++// UART 中斷：bit0 收到資料、bit1 可傳送（傳送 FIFO 視為永遠空）
++// UART interrupts: bit0 = RX data available, bit1 = TX ready (TX FIFO always treated as empty)
++uint8_t windermere_device::uart_raw_int(int n) const
++{
++	if (!BIT(m_uartcon[n], 0))
++		return 0;
++	// 收到資料：FIFO 半滿（8 個位元組）或接收逾時才發中斷，和真的 UART 一樣
++	// RX interrupt only at FIFO half full (8 bytes) or on receive timeout, like the real UART
++	const bool rx = m_uartrx_count[n] >= 8 || (m_uartrx_count[n] && m_uartrx_timeout[n]);
++	return (rx ? 1 : 0) | 2 | (m_uartms[n] ? 4 : 0);
++}
++
++// 數據機控制線（傳輸線另一端的 DTR 接到這裡的 DSR/DCD）；有變化就發數據機狀態中斷
++// Modem control lines (the far end's DTR is wired to DSR/DCD here); a change raises the modem status interrupt
++void windermere_device::uart_set_lines(int n, uint8_t lines)
++{
++	if (lines == m_uartlines[n])
++		return;
++	m_uartlines[n] = lines;
++	m_uartms[n] = true;
++	trace(n, 12, lines);
++	uart_update_irq(n);
++}
++
++void windermere_device::uart_trace_dump()
++{
++	static const char *const names[] = { "?", "rDR", "rFLG", "rINTR", "rINT", "wINTM", "wCON", "wINT", "wDR", "RX", "IDLE", "wFCR", "LINES" };
++	const uint32_t n = std::min<uint32_t>(m_trace_n, 8192);
++	logerror("UART2 trace: %u events (last %u)\n", m_trace_n, n);
++	for (uint32_t i = m_trace_n - n; i != m_trace_n; i++)
++	{
++		const uart_ev &e = m_trace[i & 8191];
++		logerror("T %10u %-5s %02x cnt=%u intm=%02x\n", e.us, names[e.kind < 13 ? e.kind : 0], e.val, e.count, e.intm);
++	}
++}
++
++void windermere_device::uart_rx_idle(int n)
++{
++	if (m_uartrx_count[n] && !m_uartrx_timeout[n])
++	{
++		m_uartrx_timeout[n] = true;
++		trace(n, 10, 0);
++		uart_update_irq(n);
++	}
++}
++
++void windermere_device::uart_update_irq(int n)
++{
++	if (uart_raw_int(n) & m_uartintm[n])
++		m_pending_ints |= 1 << (IRQ_UART1 + n);
++	else
++		m_pending_ints &= ~(1 << (IRQ_UART1 + n));
++	check_interrupts();
++}
++
++void windermere_device::uart_rx(int n, uint8_t data)
++{
++	if (m_uartrx_count[n] >= 256)
++		return;   // FIFO 滿就丟 / drop on overflow
++	m_uartrx[n][(m_uartrx_head[n] + m_uartrx_count[n]) & 0xff] = data;
++	m_uartrx_count[n]++;
++	m_uartrx_timeout[n] = false;
++	trace(n, 9, data);
++	uart_update_irq(n);
++}
++
+ uint32_t windermere_device::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
+ {
+ 	if (BIT(m_lcd_control, 0)) // LCD Enable
+diff --git a/src/mame/psion/windermere.h b/src/mame/psion/windermere.h
+index d2ddd053..ced2b200 100644
+--- a/src/mame/psion/windermere.h
++++ b/src/mame/psion/windermere.h
+@@ -50,6 +50,15 @@ public:
+ 	auto porte_r() { return m_port_r[PORTE].bind(); }
+ 	auto porte_w() { return m_port_w[PORTE].bind(); }
+ 
++	// UART：位元組層級（傳出一個位元組、收到一個位元組），不模擬鮑率 / byte-level UARTs
++	template <unsigned N> auto uart_tx() { return m_uart_tx[N].bind(); }
++	void uart_rx(int n, uint8_t data);
++	bool uart_enabled(int n) const { return BIT(m_uartcon[n], 0); }
++	void uart_rx_idle(int n);
++	void uart_set_lines(int n, uint8_t lines);
++	void uart_trace_dump();   // 把 UART2 最近的事件寫進 log / dump recent UART2 events to the log   // bit0 CTS、bit1 DSR、bit2 DCD   // 線路閒置（接收逾時）/ line idle (receive timeout)
++	bool uart_rx_room(int n) const { return m_uartrx_count[n] < 16; }   // 16 位元組 FIFO / 16-byte FIFO
++
+ 	void extfiq_w(int state);
+ 	void eint1_w(int state);
+ 	void eint2_w(int state);
+@@ -238,6 +247,25 @@ private:
+ 
+ 	uint8_t m_uartfcr[2]{};
+ 	uint8_t m_uartcon[2]{};
++	uint8_t m_uartintm[2]{};
++	uint8_t m_uartrx[2][256]{};
++	uint16_t m_uartrx_head[2]{}, m_uartrx_count[2]{};
++	bool m_uartrx_timeout[2]{};
++	uint8_t m_uartlines[2]{ 0x00, 0x00 };   // 開機時沒接線：Revo 看到 DSR/DCD 會進 BIST / no cable at boot: with DSR/DCD the Revo enters BIST
++	bool m_uartms[2]{};
++	// UART2 事件環形緩衝（除錯用）/ UART2 event ring buffer (debugging)
++	struct uart_ev { uint32_t us; uint8_t kind, val, count, intm; };
++	uart_ev m_trace[8192]{};
++	uint32_t m_trace_n = 0;
++	void trace(int n, uint8_t kind, uint32_t val) {
++		if (n != 1) return;
++		uart_ev &e = m_trace[m_trace_n++ & 8191];
++		e.us = uint32_t(machine().time().as_double() * 1e6); e.kind = kind; e.val = uint8_t(val);
++		e.count = uint8_t(m_uartrx_count[1]); e.intm = uint8_t(m_uartintm[1] | (m_uartrx_timeout[1] ? 0x80 : 0));
++	}
++	devcb_write8::array<2> m_uart_tx;
++	uint8_t uart_raw_int(int n) const;
++	void uart_update_irq(int n);
+ 
+ 	uint32_t m_rtc;
+ 	uint16_t m_pwrsr;

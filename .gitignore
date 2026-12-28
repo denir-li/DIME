@@ -1,0 +1,28 @@
+# 建置產物 / build products
+/build/
+__pycache__/
+*.o
+*.obj
+*.prc
+*.marm
+*.sis
+/frontends/palmos/obj/
+/frontends/palmos/*.bin
+/frontends/palmos/dime
+/frontends/palmos/dime-sections.*
+/frontends/libpayload/build/
+# 不可提交的第三方內容 / third-party material that must stay out
+*.rom
+*.ROM
+*.img
+*.chd
+*.ttf
+*.otf
+*.bdf
+*.FNT
+*.DTB
+*.DCT
+*.PDB
+*.pdb
+*.TAB
+*.DIC

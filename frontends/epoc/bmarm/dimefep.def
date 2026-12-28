@@ -1,0 +1,5 @@
+; SPDX-License-Identifier: Apache-2.0 OR BSD-2-Clause-Patent
+EXPORTS
+; FEP 的兩個匯出，序號固定（Cone 用 Lookup(1)、Lookup(2) 呼叫）/ fixed ordinals used by Cone
+	NewFepL__FRC17CCoeFepParametersRC6TDesC8 @ 1 NONAME ; NewFepL(CCoeFepParameters const &, TDesC8 const &)
+	SynchronouslyExecuteSettingsDialogL__Fv @ 2 NONAME ; SynchronouslyExecuteSettingsDialogL(void)

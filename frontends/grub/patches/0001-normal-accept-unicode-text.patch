@@ -1,0 +1,349 @@
+From: DIME (Denir Input Method Editor)
+Subject: normal: Accept non-ASCII characters in the command line and menu editor
+
+SPDX-License-Identifier: GPL-3.0-or-later
+（這個檔案是 GRUB 原始碼的修改，授權跟 GRUB 相同，不適用 DIME 的雙授權。
+ This file modifies GRUB and is under GRUB's licence, not DIME's.）
+
+Input terminals may return any Unicode code point, but the command line and the
+menu editor dropped everything outside ASCII. Accept every text character, and
+let the command line take the display width of each character into account.
+The old code also assumed inconsistent line lengths: cl_print() wrapped after
+width - 1 columns while cl_set_pos() divided by width. Both now follow one rule.
+
+GRUB 的輸入終端機可以回傳任何 Unicode 碼，但指令列與選單編輯器只收 ASCII。
+改成接受所有文字，指令列並依每個字的顯示寬度計算位置；順便修正原本
+cl_print() 與 cl_set_pos() 換行寬度不一致的問題。
+
+Applies to GRUB 2.12 and 2.14: git apply（或 patch -p1）
+---
+diff --git a/grub-core/normal/cmdline.c b/grub-core/normal/cmdline.c
+index 0875250..2b30184 100644
+--- a/grub-core/normal/cmdline.c
++++ b/grub-core/normal/cmdline.c
+@@ -220,12 +220,56 @@ struct cmdline_term
+   struct grub_term_output *term;
+ };
+ 
++/* Number of columns occupied by the character C.  */
++static unsigned
++cl_char_width (struct cmdline_term *cl_term, grub_uint32_t c)
++{
++  struct grub_unicode_glyph glyph = { .base = c, .estimated_width = 1 };
++
++  return grub_term_getcharwidth (cl_term->term, &glyph);
++}
++
++/*
++ * Compute where the character at BUF + LPOS starts, relative to the first line
++ * of the prompt. The last column is never used and a character that does not
++ * fit goes to the next line as a whole. cl_print() must follow the same rules.
++ */
++static void
++cl_get_pos (struct cmdline_term *cl_term, const grub_uint32_t *buf,
++	    grub_size_t lpos, unsigned *x, unsigned *y)
++{
++  unsigned width = cl_term->width - 1;
++  grub_size_t i;
++
++  *x = cl_term->prompt_len % width;
++  *y = cl_term->prompt_len / width;
++  for (i = 0; i < lpos; i++)
++    {
++      unsigned cw = cl_char_width (cl_term, buf[i]);
++
++      if (*x + cw > width)
++	{
++	  *x = 0;
++	  (*y)++;
++	}
++      *x += cw;
++      if (*x >= width)
++	{
++	  *x = 0;
++	  (*y)++;
++	}
++    }
++}
++
+ static inline void
+-cl_set_pos (struct cmdline_term *cl_term, grub_size_t lpos)
++cl_set_pos (struct cmdline_term *cl_term, const grub_uint32_t *buf,
++	    grub_size_t lpos)
+ {
+-  cl_term->pos.x = (cl_term->prompt_len + lpos) % cl_term->width;
+-  cl_term->pos.y = cl_term->ystart
+-    + (cl_term->prompt_len + lpos) / cl_term->width;
++  unsigned x, y;
++
++  cl_get_pos (cl_term, buf, lpos, &x, &y);
++  cl_term->pos.x = x;
++  cl_term->pos.y = cl_term->ystart + y;
+   if (cl_term->pos.y >= cl_term->height)
+     cl_term->pos.y = cl_term->height - 1;
+   grub_term_gotoxy (cl_term->term, cl_term->pos);
+@@ -233,48 +277,79 @@ cl_set_pos (struct cmdline_term *cl_term, grub_size_t lpos)
+ 
+ static void
+ cl_set_pos_all (struct cmdline_term *cl_terms, unsigned nterms,
+-		grub_size_t lpos)
++		const grub_uint32_t *buf, grub_size_t lpos)
+ {
+   unsigned i;
+   for (i = 0; i < nterms; i++)
+-    cl_set_pos (&cl_terms[i], lpos);
++    cl_set_pos (&cl_terms[i], buf, lpos);
++}
++
++static void
++cl_newline (struct cmdline_term *cl_term)
++{
++  cl_term->pos.x = 0;
++  if (cl_term->pos.y >= (unsigned) (cl_term->height - 1))
++    {
++      if (cl_term->ystart > 0)
++	cl_term->ystart--;
++    }
++  else
++    cl_term->pos.y++;
++  grub_putcode ('\n', cl_term->term);
+ }
+ 
+-static inline void __attribute__ ((always_inline))
+-cl_print (struct cmdline_term *cl_term, grub_uint32_t c,
+-	  grub_uint32_t *start, grub_uint32_t *end)
++static void
++cl_print (struct cmdline_term *cl_term, const grub_uint32_t *start,
++	  const grub_uint32_t *end)
+ {
+-  grub_uint32_t *p;
++  const grub_uint32_t *p;
++  unsigned width = cl_term->width - 1;
+ 
+   for (p = start; p < end; p++)
+     {
+-      if (c)
+-	grub_putcode (c, cl_term->term);
+-      else
+-	grub_putcode (*p, cl_term->term);
+-      cl_term->pos.x++;
+-      if (cl_term->pos.x >= cl_term->width - 1)
++      unsigned cw = cl_char_width (cl_term, *p);
++
++      if (cl_term->pos.x + cw > width)
+ 	{
+-	  cl_term->pos.x = 0;
+-	  if (cl_term->pos.y >= (unsigned) (cl_term->height - 1))
+-	    {
+-	      if (cl_term->ystart > 0)
+-		cl_term->ystart--;
+-	    }
+-	  else
+-	    cl_term->pos.y++;
+-	  grub_putcode ('\n', cl_term->term);
++	  grub_print_spaces (cl_term->term, width - cl_term->pos.x);
++	  cl_newline (cl_term);
+ 	}
++      grub_putcode (*p, cl_term->term);
++      cl_term->pos.x += cw;
++      if (cl_term->pos.x >= width)
++	cl_newline (cl_term);
+     }
+ }
+ 
+ static void
+ cl_print_all (struct cmdline_term *cl_terms, unsigned nterms,
+-	      grub_uint32_t c, grub_uint32_t *start, grub_uint32_t *end)
++	      const grub_uint32_t *start, const grub_uint32_t *end)
+ {
+   unsigned i;
+   for (i = 0; i < nterms; i++)
+-    cl_print (&cl_terms[i], c, start, end);
++    cl_print (&cl_terms[i], start, end);
++}
++
++/* Blank everything from the character at BUF + LPOS to the end of the line.  */
++static void
++cl_clear_all (struct cmdline_term *cl_terms, unsigned nterms,
++	      const grub_uint32_t *buf, grub_size_t lpos, grub_size_t llen)
++{
++  const grub_uint32_t space = ' ';
++  unsigned i;
++
++  for (i = 0; i < nterms; i++)
++    {
++      unsigned x, y, x_end, y_end, cells;
++      unsigned width = cl_terms[i].width - 1;
++
++      cl_get_pos (&cl_terms[i], buf, lpos, &x, &y);
++      cl_get_pos (&cl_terms[i], buf, llen, &x_end, &y_end);
++      cells = (y_end * width + x_end) - (y * width + x);
++      cl_set_pos (&cl_terms[i], buf, lpos);
++      while (cells--)
++	cl_print (&cl_terms[i], &space, &space + 1);
++    }
+ }
+ 
+ static void
+@@ -295,16 +370,13 @@ cl_delete (struct cmdline_term *cl_terms, unsigned nterms,
+ {
+   if (lpos + len <= (*llen))
+     {
+-      cl_set_pos_all (cl_terms, nterms, (*llen) - len);
+-      cl_print_all (cl_terms, nterms, ' ', buf + (*llen) - len, buf + (*llen));
+-
+-      cl_set_pos_all (cl_terms, nterms, lpos);
+-
++      cl_clear_all (cl_terms, nterms, buf, lpos, *llen);
+       grub_memmove (buf + lpos, buf + lpos + len,
+ 		    sizeof (grub_uint32_t) * ((*llen) - lpos + 1));
+       (*llen) -= len;
+-      cl_print_all (cl_terms, nterms, 0, buf + lpos, buf + (*llen));
+-      cl_set_pos_all (cl_terms, nterms, lpos);
++      cl_set_pos_all (cl_terms, nterms, buf, lpos);
++      cl_print_all (cl_terms, nterms, buf + lpos, buf + (*llen));
++      cl_set_pos_all (cl_terms, nterms, buf, lpos);
+     }
+ }
+ 
+@@ -348,10 +420,10 @@ cl_insert (struct cmdline_term *cl_terms, unsigned nterms,
+       grub_memmove ((*buf) + (*lpos), str, len * sizeof (grub_uint32_t));
+ 
+       (*llen) += len;
+-      cl_set_pos_all (cl_terms, nterms, (*lpos));
+-      cl_print_all (cl_terms, nterms, 0, *buf + (*lpos), *buf + (*llen));
++      cl_set_pos_all (cl_terms, nterms, *buf, (*lpos));
++      cl_print_all (cl_terms, nterms, *buf + (*lpos), *buf + (*llen));
+       (*lpos) += len;
+-      cl_set_pos_all (cl_terms, nterms, (*lpos));
++      cl_set_pos_all (cl_terms, nterms, *buf, (*lpos));
+     }
+ }
+ 
+@@ -442,7 +514,7 @@ grub_cmdline_get (const char *prompt_translated)
+ 	case GRUB_TERM_CTRL | 'a':
+ 	case GRUB_TERM_KEY_HOME:
+ 	  lpos = 0;
+-	  cl_set_pos_all (cl_terms, nterms, lpos);
++	  cl_set_pos_all (cl_terms, nterms, buf, lpos);
+ 	  break;
+ 
+ 	case GRUB_TERM_CTRL | 'b':
+@@ -450,14 +522,14 @@ grub_cmdline_get (const char *prompt_translated)
+ 	  if (lpos > 0)
+ 	    {
+ 	      lpos--;
+-	      cl_set_pos_all (cl_terms, nterms, lpos);
++	      cl_set_pos_all (cl_terms, nterms, buf, lpos);
+ 	    }
+ 	  break;
+ 
+ 	case GRUB_TERM_CTRL | 'e':
+ 	case GRUB_TERM_KEY_END:
+ 	  lpos = llen;
+-	  cl_set_pos_all (cl_terms, nterms, lpos);
++	  cl_set_pos_all (cl_terms, nterms, buf, lpos);
+ 	  break;
+ 
+ 	case GRUB_TERM_CTRL | 'f':
+@@ -465,7 +537,7 @@ grub_cmdline_get (const char *prompt_translated)
+ 	  if (lpos < llen)
+ 	    {
+ 	      lpos++;
+-	      cl_set_pos_all (cl_terms, nterms, lpos);
++	      cl_set_pos_all (cl_terms, nterms, buf, lpos);
+ 	    }
+ 	  break;
+ 
+@@ -507,7 +579,7 @@ grub_cmdline_get (const char *prompt_translated)
+ 		for (i = 0; i < nterms; i++)
+ 		  init_clterm (&cl_terms[i]);
+ 
+-		cl_print_all (cl_terms, nterms, 0, buf, buf + llen);
++		cl_print_all (cl_terms, nterms, buf, buf + llen);
+ 	      }
+ 
+ 	    if (insertu8)
+@@ -547,7 +619,7 @@ grub_cmdline_get (const char *prompt_translated)
+ 		grub_free (insertu8);
+ 		grub_free (insert);
+ 	      }
+-	    cl_set_pos_all (cl_terms, nterms, lpos);
++	    cl_set_pos_all (cl_terms, nterms, buf, lpos);
+ 	  }
+ 	  break;
+ 
+@@ -637,7 +709,7 @@ grub_cmdline_get (const char *prompt_translated)
+ 		}
+ 
+ 	      lpos = 0;
+-	      cl_set_pos_all (cl_terms, nterms, lpos);
++	      cl_set_pos_all (cl_terms, nterms, buf, lpos);
+ 	      cl_delete (cl_terms, nterms,
+ 			 buf, lpos, &llen, n);
+ 	    }
+@@ -657,7 +729,7 @@ grub_cmdline_get (const char *prompt_translated)
+ 	  if (lpos > 0)
+ 	    {
+ 	      lpos--;
+-	      cl_set_pos_all (cl_terms, nterms, lpos);
++	      cl_set_pos_all (cl_terms, nterms, buf, lpos);
+ 	    }
+           else
+             break;
+@@ -671,7 +743,7 @@ grub_cmdline_get (const char *prompt_translated)
+ 	  break;
+ 
+ 	default:
+-	  if (grub_isprint (key))
++	  if (grub_key_is_text (key))
+ 	    {
+ 	      grub_uint32_t str[2];
+ 
+diff --git a/grub-core/normal/menu_entry.c b/grub-core/normal/menu_entry.c
+index 8b0d17e..7a3c1aa 100644
+--- a/grub-core/normal/menu_entry.c
++++ b/grub-core/normal/menu_entry.c
+@@ -1437,12 +1437,14 @@ grub_menu_entry_run (grub_menu_entry_t entry)
+ 	  break;
+ 
+ 	default:
+-	  if (grub_isprint (c))
++	  if (grub_key_is_text (c))
+ 	    {
+-	      char buf[2];
++	      char buf[GRUB_MAX_UTF8_PER_CODEPOINT + 1];
+ 
+-	      buf[0] = c;
+-	      buf[1] = '\0';
++	      buf[grub_encode_utf8_character ((grub_uint8_t *) buf,
++					      (grub_uint8_t *) buf
++					      + GRUB_MAX_UTF8_PER_CODEPOINT,
++					      c)] = '\0';
+ 	      if (! insert_string (screen, buf, 1))
+ 		goto fail;
+ 	    }
+diff --git a/include/grub/term.h b/include/grub/term.h
+index 7f1a14c..a4040fa 100644
+--- a/include/grub/term.h
++++ b/include/grub/term.h
+@@ -331,6 +331,19 @@ int EXPORT_FUNC(grub_getkey) (void);
+ int EXPORT_FUNC(grub_getkey_noblock) (void);
+ int EXPORT_FUNC(grub_getkeystatus) (void);
+ int EXPORT_FUNC(grub_key_is_interrupt) (int key);
++
++/*
++ * Whether KEY is a character that can be inserted into text. Input terminals
++ * may return any Unicode code point, so do not limit this to ASCII.
++ */
++static inline int
++grub_key_is_text (int key)
++{
++  return ((key >= 0x20 && key < 0x7f)
++	  || (key >= 0xa0 && key < 0x110000
++	      && !(key >= 0xd800 && key < 0xe000)));
++}
++
+ void grub_cls (void);
+ void EXPORT_FUNC(grub_refresh) (void);
+ void grub_puts_terminal (const char *str, struct grub_term_output *term);

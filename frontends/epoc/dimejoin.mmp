@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0 OR BSD-2-Clause-Patent
+// DIMEJOIN.EXE：把分段傳進來的檔案接回去 / join transferred parts
+TARGET          dimejoin.exe
+TARGETTYPE      exe
+UID             0 0
+PROJECT         dime
+SUBPROJECT      frontends/epoc
+SOURCE          DimeJoin.cpp
+SYSTEMINCLUDE   \epoc32\include
+LIBRARY         euser.lib efsrv.lib

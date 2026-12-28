@@ -1,0 +1,75 @@
+DIME (Denir Input Method Editor)
+Copyright (c) 2026 Denir Li
+https://github.com/denir-li/dime
+Licensed under Apache-2.0 OR BSD-2-Clause-Patent (see LICENSE; SPDX in each file or REUSE.toml).
+
+Third-party material in this repository
+---------------------------------------
+* core/src/dime_phrase.c : the lattice walk follows Gramambular2 of McBopomofo
+  (https://github.com/openvanilla/McBopomofo), Copyright (c) 2011-2026 Mengjuei Hsieh et al.
+  MIT, text in third_party/MIT-McBopomofo.txt.  Every DIME binary contains this code,
+  so binary packages must carry this notice.
+
+* frontends/palmos/bpmfkeys_glyph.h : Bopomofo key-cap bitmaps derived from
+  BoutiqueBitmap9x9 (Cen-cyun Liu / Luke Liu, fancy type foundry, 2020-2022),
+  itself based on M+ BITMAP FONTS (Copyright (C) 2002-2004 COZ).
+  SIL Open Font License 1.1, text in third_party/OFL-BoutiqueBitmap9x9.txt.
+  These bitmaps remain under the OFL and are part of dime.prc.
+
+* docs/images/*.png, tests/**.png : screenshots of DIME running inside other software (FreeDOS, GRUB,
+  Haiku, EPOC, Palm OS and others).  The interfaces, icons and names of that software belong to
+  their respective owners and appear only to show DIME at work.
+
+* tools/extra.txt : a plain list of Han characters absent from Big5, compiled from the
+  repertoires of the Table of General Standard Chinese Characters, GB 2312, HKSCS and
+  JIS X 0208.  No text or data beyond the character repertoires was taken.
+
+* data/hanja.txt, data/hannom.txt, data/hannom.cin : derived from the Unicode Character Database.
+  Unicode License v3, text in third_party/LICENSE-Unicode.txt.
+* data/pinyin-sc.cin : readings from pypinyin (https://github.com/mozillazg/python-pinyin),
+  Copyright (c) 2016 mozillazg.  MIT, text in third_party/MIT-pypinyin.txt.
+* data/mozc-classes.txt : derived from the connection costs of the Mozc dictionary (based on IPAdic).
+  Text in third_party/LICENSE-Mozc.txt.
+* tests/golden/*.txt : test sessions that show words of the tables they were recorded with.
+  skk.txt (SKK-JISYO.ML) is GPL-2.0-or-later; mozc.txt is under the Mozc / IPAdic terms.
+
+* frontends/grub/patches/*.patch : modifications to GNU GRUB, GPL-3.0-or-later.
+  Optional; not linked into DIME.  A dime.mod built from frontends/grub links
+  with GRUB and is GPL-3.0-or-later as a whole.
+* frontends/libpayload/patches/*.patch : modification to coreboot libpayload,
+  BSD-3-Clause like the file it changes.  Optional.
+* tests/epoc/mame-*.patch, tests/epoc/mame-upstream/, tests/epoc/android/*.patch :
+  modifications to MAME (https://github.com/mamedev/mame), under the license of each
+  patched file (BSD-3-Clause, and GPL-2.0-or-later for the PC Card files).
+  Test tooling only; not linked into DIME.
+
+Not in this repository, but in tables and fonts built with its tools
+--------------------------------------------------------------------
+Binary packages must carry the notices of the data they include.
+* PHRASE and ASSOC tables: McBopomofo phrase data, MIT (as above).
+* Extended phrase table (tools/extphrase.py): also readings from pypinyin
+  (MIT, https://github.com/mozillazg/python-pinyin) and character mappings from OpenCC
+  (Apache-2.0, https://github.com/BYVoid/OpenCC).
+* Conversion tables (tools/mkconv.py): S2T uses OpenCC dictionaries (as above) and McBopomofo
+  word frequencies (MIT); T2S, T2J and J2T use OpenCC only.  OpenCC is Copyright (c) BYVoid and
+  the OpenCC contributors; the licence text is LICENSES/Apache-2.0.txt.
+* SKKDIC: SKK-JISYO.ML, GPL-2.0-or-later.  MOZC: Mozc / IPAdic terms.
+  Other .cin tables: the terms of each table.
+* 16x16 glyphs converted by "make fonts": Nightgazer, GPL-3.0
+  (https://github.com/scott0107000/Nightgazer-Bitmap); DotGothic16, OFL 1.1; DOSGothic, MIT
+  (https://github.com/hurss/fonts); missing characters from GNU Unifont, OFL 1.1.
+  Glyphs converted from BoutiqueBitmap or Cubic 11: SIL OFL 1.1.
+
+Acknowledgements (ideas only, no code or data copied)
+-----------------------------------------------------
+PalmIME (soft-keyboard layout idea), PocketIME, DanCE, EpocIme, UniFEP.
+
+Linking
+-------
+When DIME is built into U-Boot (GPL-2.0), use it under BSD-2-Clause-Patent; Apache-2.0
+is not compatible with GPL-2.0-only.
+
+EPOC UID
+--------
+EPOC 版的安裝套件目前用開發用範圍的 UID（0x01000000-0x0FFFFFFF），沒有向原廠登記。
+The EPOC installation package uses a UID from the development range; it is not registered.

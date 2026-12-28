@@ -1,0 +1,14 @@
+AutoGen definitions Makefile.tpl;
+
+module = {
+  name = dime;
+  common = contrib/dime/dimegrub.c;
+  common = contrib/dime/grubkey.c;
+  common = contrib/dime/efikey.c;
+  common = contrib/dime/doskey.c;
+  common = contrib/dime/dime.c;
+  common = contrib/dime/dime_phrase.c;
+  common = contrib/dime/dime_table.c;
+  common = contrib/dime/dime_util.c;
+  cppflags = '-I$(srcdir)/contrib/dime';
+};

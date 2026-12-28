@@ -1,0 +1,434 @@
+From 9c49141d0b4753ddbea9e52ff243c395dcc01067 Mon Sep 17 00:00:00 2001
+From: Denir Li <denir-li@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 10:38:41 +0800
+Subject: [PATCH 6/6] psion/windermere.cpp: Hooked up the UARTs.
+
+* psion/psion5mx.cpp: Added RS-232 port.
+
+Assisted-by: Claude Opus 5.6 (claude-opus-5-6)
+---
+ src/mame/psion/psion5mx.cpp   |  20 ++++++-
+ src/mame/psion/windermere.cpp | 107 +++++++++++++++++++++++++++++++++-
+ src/mame/psion/windermere.h   |  24 ++++++++
+ 3 files changed, 148 insertions(+), 3 deletions(-)
+
+diff --git a/src/mame/psion/psion5mx.cpp b/src/mame/psion/psion5mx.cpp
+index 395add84..31b263e1 100644
+--- a/src/mame/psion/psion5mx.cpp
++++ b/src/mame/psion/psion5mx.cpp
+@@ -10,7 +10,7 @@
+ 
+         TODO:
+         - Audio (MSM7717)
+-        - UART support (Windermere)
++        - Infrared port
+ 
+ ****************************************************************************/
+ 
+@@ -20,6 +20,7 @@
+ #include "windermere.h"
+ 
+ #include "bus/pccard/ataflash.h"
++#include "bus/rs232/rs232.h"
+ #include "cpu/arm7/arm7.h"
+ #include "imagedev/snapquik.h"
+ //#include "machine/bq2018.h"
+@@ -51,6 +52,7 @@ public:
+ 		, m_windermere(*this, "windermere")
+ 		, m_etna(*this, "etna")
+ 		, m_pccard(*this, "pccard")
++		, m_rs232(*this, "rs232")
+ 		, m_ram(*this, "ram")
+ 		, m_nvram(*this, "nvram")
+ 		, m_eeprom(*this, "eeprom")
+@@ -109,6 +111,7 @@ private:
+ 
+ 	uint8_t keyboard_r();
+ 	void portb_w(uint8_t data);
++	void portc_w(uint8_t data);
+ 	void portd_w(uint8_t data);
+ 	uint16_t ads7843_r(offs_t offset);
+ 	uint8_t etna_porta_r();
+@@ -119,6 +122,7 @@ private:
+ 	required_device<windermere_device> m_windermere;
+ 	optional_device<etna_device> m_etna;
+ 	optional_device<pccard_slot_device> m_pccard;
++	required_device<rs232_port_device> m_rs232;
+ 	required_device<ram_device> m_ram;
+ 	required_device<nvram_device> m_nvram;
+ 	required_device<eeprom_serial_93cxx_device> m_eeprom;
+@@ -300,6 +304,12 @@ void psion5mx_state::portb_w(uint8_t data)
+ 	m_eeprom->clk_write(BIT(data, 1));
+ }
+ 
++void psion5mx_state::portc_w(uint8_t data)
++{
++	m_rs232->write_rts(BIT(data, 0));
++	m_rs232->write_dtr(BIT(data, 1));
++}
++
+ void psion5mx_state::portd_w(uint8_t data)
+ {
+ 	m_codec->pdn_w(BIT(data, 0)); // CODEN
+@@ -591,10 +601,12 @@ void psion5mx_state::windermere(machine_config &config)
+ 	m_windermere->lcd_dma_cb().set(m_ram, FUNC(ram_device::read));
+ 	m_windermere->porta_r().set(FUNC(psion5mx_state::keyboard_r));
+ 	m_windermere->portb_w().set(FUNC(psion5mx_state::portb_w));
++	m_windermere->portc_w().set(FUNC(psion5mx_state::portc_w));
+ 	//m_windermere->portc_w().set(m_eeprom, FUNC(eeprom_serial_93cxx_device::pre_write)).bit(7);
+ 	m_windermere->portd_w().set(FUNC(psion5mx_state::portd_w));
+ 	m_windermere->pcm_in().set(m_codec, FUNC(psion_codec_device::pcm_out));
+ 	m_windermere->pcm_out().set(m_codec, FUNC(psion_codec_device::pcm_in));
++	m_windermere->txd2().set(m_rs232, FUNC(rs232_port_device::write_txd));
+ 	m_windermere->buz_cb().set(m_buzzer, FUNC(speaker_sound_device::level_w));
+ 	m_windermere->col_cb().set([this](uint8_t data) { m_kbd_scan = data; });
+ 	m_windermere->ssp_r().set(FUNC(psion5mx_state::ads7843_r));
+@@ -622,6 +634,12 @@ void psion5mx_state::windermere(machine_config &config)
+ 	SPEAKER_SOUND(config, m_buzzer).add_route(ALL_OUTPUTS, "mono", 1.0);
+ 
+ 	EEPROM_93C46_16BIT(config, m_eeprom); // 93CS46
++
++	RS232_PORT(config, m_rs232, default_rs232_devices, nullptr);
++	m_rs232->rxd_handler().set(m_windermere, FUNC(windermere_device::rxd2_w));
++	m_rs232->cts_handler().set(m_windermere, FUNC(windermere_device::cts2_w));
++	m_rs232->dsr_handler().set(m_windermere, FUNC(windermere_device::dsr2_w));
++	m_rs232->dcd_handler().set(m_windermere, FUNC(windermere_device::dcd2_w));
+ }
+ 
+ 
+diff --git a/src/mame/psion/windermere.cpp b/src/mame/psion/windermere.cpp
+index f642e6b3..ce4a8d6c 100644
+--- a/src/mame/psion/windermere.cpp
++++ b/src/mame/psion/windermere.cpp
+@@ -53,6 +53,7 @@ windermere_device::windermere_device(const machine_config &mconfig, const char *
+ 	: device_t(mconfig, WINDERMERE, tag, owner, clock)
+ 	, device_video_interface(mconfig, *this, false)
+ 	, m_maincpu(*this, finder_base::DUMMY_TAG)
++	, m_uart(*this, "uart%u", 1U)
+ 	, m_lcd_dma_cb(*this, 0x00)
+ 	, m_buz_cb(*this)
+ 	, m_col_cb(*this)
+@@ -61,10 +62,27 @@ windermere_device::windermere_device(const machine_config &mconfig, const char *
+ 	, m_port_w(*this)
+ 	, m_pcm_in(*this, 0)
+ 	, m_pcm_out(*this)
++	, m_txd(*this)
+ {
+ }
+ 
+ 
++void windermere_device::device_add_mconfig(machine_config &config)
++{
++	CLPS711X_UART(config, m_uart[0], DERIVED_CLOCK(2, 1));
++	m_uart[0]->txd_handler().set(FUNC(windermere_device::txd1_w));
++	m_uart[0]->rxint_handler().set(FUNC(windermere_device::uart1_int_w<0>));
++	m_uart[0]->txint_handler().set(FUNC(windermere_device::uart1_int_w<1>));
++	m_uart[0]->msint_handler().set(FUNC(windermere_device::uart1_int_w<2>));
++
++	CLPS711X_UART(config, m_uart[1], DERIVED_CLOCK(2, 1));
++	m_uart[1]->txd_handler().set([this](int state) { m_txd[1](state); });
++	m_uart[1]->rxint_handler().set(FUNC(windermere_device::uart2_int_w<0>));
++	m_uart[1]->txint_handler().set(FUNC(windermere_device::uart2_int_w<1>));
++	m_uart[1]->msint_handler().set(FUNC(windermere_device::uart2_int_w<2>));
++}
++
++
+ void windermere_device::device_start()
+ {
+ 	m_timer[0] = timer_alloc(FUNC(windermere_device::update_timer), this);
+@@ -86,6 +104,9 @@ void windermere_device::device_start()
+ 
+ 	save_item(NAME(m_uartfcr));
+ 	save_item(NAME(m_uartcon));
++	save_item(NAME(m_uartbr));
++	save_item(NAME(m_uartint));
++	save_item(NAME(m_uartintm));
+ 
+ 	save_item(NAME(m_lcd_base_addr));
+ 	save_item(NAME(m_lcd_control));
+@@ -119,6 +140,12 @@ void windermere_device::device_reset()
+ 	m_pending_ints = 0;
+ 	m_int_mask = 0;
+ 
++	std::fill(std::begin(m_uartfcr), std::end(m_uartfcr), 0);
++	std::fill(std::begin(m_uartcon), std::end(m_uartcon), 0);
++	std::fill(std::begin(m_uartbr), std::end(m_uartbr), 0);
++	std::fill(std::begin(m_uartint), std::end(m_uartint), 0);
++	std::fill(std::begin(m_uartintm), std::end(m_uartintm), 0);
++
+ 	m_lcd_base_addr[0] = 0;
+ 	m_lcd_base_addr[1] = 0;
+ 	m_lcd_control = 0;
+@@ -192,6 +219,51 @@ void windermere_device::medchg_w(int state)
+ 	check_interrupts();
+ }
+ 
++void windermere_device::set_uart_interrupt(int uart, int bit, int state)
++{
++	if (state)
++		m_uartint[uart] |= 1 << bit;
++	else
++		m_uartint[uart] &= ~(1 << bit);
++
++	update_uart_interrupts(uart);
++}
++
++void windermere_device::update_uart_interrupts(int uart)
++{
++	if (m_uartint[uart] & m_uartintm[uart])
++		m_pending_ints |= 1 << (IRQ_UART1 + uart);
++	else
++		m_pending_ints &= ~(1 << (IRQ_UART1 + uart));
++
++	check_interrupts();
++}
++
++void windermere_device::txd1_w(int state)
++{
++	// TODO: UART1 drives the infrared LED instead when SIREN is set
++	m_txd[0](BIT(m_uartcon[0], 1) ? 1 : state);
++}
++
++void windermere_device::rxd1_w(int state)
++{
++	m_uart[0]->rxd_w(BIT(m_uartcon[0], 1) ? 1 : state);
++}
++
++uint8_t windermere_device::uart_flags_r(int uart)
++{
++	uint8_t data = 0;
++
++	data |= m_uart[uart]->cts_r() ? 0 : 0x01; // CTS
++	data |= m_uart[uart]->dsr_r() ? 0 : 0x02; // DSR
++	data |= m_uart[uart]->dcd_r() ? 0 : 0x04; // DCD
++	data |= m_uart[uart]->busy_r() << 3;      // UBUSY
++	data |= m_uart[uart]->rx_empty_r() << 4;  // URXFE
++	data |= m_uart[uart]->tx_full_r() << 5;   // UTXFF
++
++	return data;
++}
++
+ void windermere_device::check_interrupts()
+ {
+ 	LOGMASKED(LOG_IRQ, "Pending FIQs is %04x & %04x & %04x\n", m_pending_ints, m_int_mask, IRQ_FIQ_MASK);
+@@ -380,6 +452,8 @@ uint32_t windermere_device::periphs_r(offs_t offset, uint32_t mem_mask)
+ 		break;
+ 
+ 	case REG_UART1DR:
++		if (!machine().side_effects_disabled())
++			data = m_uart[0]->data_r();
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART1DR = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART1FCR:
+@@ -387,6 +461,7 @@ uint32_t windermere_device::periphs_r(offs_t offset, uint32_t mem_mask)
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART1FCR = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART1BR:
++		data = m_uartbr[0];
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART1BR = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART1CON:
+@@ -394,20 +469,25 @@ uint32_t windermere_device::periphs_r(offs_t offset, uint32_t mem_mask)
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART1CON = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART1FLG:
+-		data = 0x10;
++		data = uart_flags_r(0);
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART1FLG = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART1INT:
++		data = m_uartint[0];
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART1INT = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART1INTM:
++		data = m_uartintm[0];
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART1INTM = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART1INTR:
++		data = m_uartint[0] & m_uartintm[0];
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART1INTR = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 
+ 	case REG_UART2DR:
++		if (!machine().side_effects_disabled())
++			data = m_uart[1]->data_r();
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART2DR = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART2FCR:
+@@ -415,6 +495,7 @@ uint32_t windermere_device::periphs_r(offs_t offset, uint32_t mem_mask)
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART2FCR = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART2BR:
++		data = m_uartbr[1];
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART2BR = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART2CON:
+@@ -422,16 +503,19 @@ uint32_t windermere_device::periphs_r(offs_t offset, uint32_t mem_mask)
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART2CON = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART2FLG:
+-		data = 0x10;
++		data = uart_flags_r(1);
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART2FLG = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART2INT:
++		data = m_uartint[1];
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART2INT = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART2INTM:
++		data = m_uartintm[1];
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART2INTM = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UART2INTR:
++		data = m_uartint[1] & m_uartintm[1];
+ 		LOGMASKED(LOG_UART, "%s: peripheral read  UART2INTR = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 
+@@ -691,41 +775,60 @@ void windermere_device::periphs_w(offs_t offset, uint32_t data, uint32_t mem_mas
+ 
+ 	case REG_UART1DR:
+ 		LOGMASKED(LOG_UART, "%s: peripheral write UART1DR = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		m_uart[0]->data_w(data & 0xff);
+ 		break;
+ 	case REG_UART1FCR:
+ 		LOGMASKED(LOG_UART, "%s: peripheral write UART1FCR = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		m_uartfcr[0] = data;
++		m_uart[0]->line_control_w(data & 0x7f);
+ 		break;
+ 	case REG_UART1BR:
+ 		LOGMASKED(LOG_UART, "%s: peripheral write UART1BR = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		m_uartbr[0] = data;
++		m_uart[0]->divisor_w(data);
+ 		break;
+ 	case REG_UART1CON:
+ 		LOGMASKED(LOG_UART, "%s: peripheral write UART1CON = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		m_uartcon[0] = data;
++		m_uart[0]->enable_w(BIT(data, 0));
++		break;
++	case REG_UART1INT:
++		LOGMASKED(LOG_UART, "%s: peripheral write UART1INT = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		m_uart[0]->msint_clear_w();
+ 		break;
+ 	case REG_UART1INTM:
+ 		LOGMASKED(LOG_UART, "%s: peripheral write UART1INTM = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		m_uartintm[0] = data & 0x07;
++		update_uart_interrupts(0);
+ 		break;
+ 
+ 	case REG_UART2DR:
+ 		LOGMASKED(LOG_UART, "%s: peripheral write UART2DR = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		m_uart[1]->data_w(data & 0xff);
+ 		break;
+ 	case REG_UART2FCR:
+ 		LOGMASKED(LOG_UART, "%s: peripheral write UART2FCR = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		m_uartfcr[1] = data;
++		m_uart[1]->line_control_w(data & 0x7f);
+ 		break;
+ 	case REG_UART2BR:
+ 		LOGMASKED(LOG_UART, "%s: peripheral write UART2BR = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		m_uartbr[1] = data;
++		m_uart[1]->divisor_w(data);
+ 		break;
+ 	case REG_UART2CON:
+ 		LOGMASKED(LOG_UART, "%s: peripheral write UART2CON = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		m_uartcon[1] = data;
++		m_uart[1]->enable_w(BIT(data, 0));
+ 		break;
+ 	case REG_UART2INT:
+ 		LOGMASKED(LOG_UART, "%s: peripheral write UART2INT = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		m_uart[1]->msint_clear_w();
+ 		break;
+ 	case REG_UART2INTM:
+ 		LOGMASKED(LOG_UART, "%s: peripheral write UART2INTM = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		m_uartintm[1] = data & 0x07;
++		update_uart_interrupts(1);
+ 		break;
+ 
+ 	case REG_PUMPCON:
+diff --git a/src/mame/psion/windermere.h b/src/mame/psion/windermere.h
+index d2ddd053..8c64901d 100644
+--- a/src/mame/psion/windermere.h
++++ b/src/mame/psion/windermere.h
+@@ -13,6 +13,7 @@
+ #pragma once
+ 
+ #include "cpu/arm7/arm7.h"
++#include "machine/clps711x_uart.h"
+ 
+ 
+ class windermere_device : public device_t,
+@@ -39,6 +40,9 @@ public:
+ 	auto pcm_in() { return m_pcm_in.bind(); }
+ 	auto pcm_out() { return m_pcm_out.bind(); }
+ 
++	auto txd1() { return m_txd[0].bind(); }
++	auto txd2() { return m_txd[1].bind(); }
++
+ 	auto porta_r() { return m_port_r[PORTA].bind(); }
+ 	auto porta_w() { return m_port_w[PORTA].bind(); }
+ 	auto portb_r() { return m_port_r[PORTB].bind(); }
+@@ -56,6 +60,12 @@ public:
+ 	void eint3_w(int state);
+ 	void medchg_w(int state);
+ 
++	void rxd1_w(int state);
++	void rxd2_w(int state) { m_uart[1]->rxd_w(state); }
++	void cts2_w(int state) { m_uart[1]->cts_w(state); }
++	void dsr2_w(int state) { m_uart[1]->dsr_w(state); }
++	void dcd2_w(int state) { m_uart[1]->dcd_w(state); }
++
+ 	uint32_t periphs_r(offs_t offset, uint32_t mem_mask = ~0);
+ 	void periphs_w(offs_t offset, uint32_t data, uint32_t mem_mask = ~0);
+ 
+@@ -64,6 +74,7 @@ public:
+ protected:
+ 	virtual void device_start() override ATTR_COLD;
+ 	virtual void device_reset() override ATTR_COLD;
++	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD;
+ 
+ private:
+ 	TIMER_CALLBACK_MEMBER(update_timer);
+@@ -71,6 +82,13 @@ private:
+ 	TIMER_CALLBACK_MEMBER(update_codec);
+ 
+ 	void set_timer_ctrl(int timer, uint8_t value);
++	template <int Bit> void uart1_int_w(int state) { set_uart_interrupt(0, Bit, state); }
++	template <int Bit> void uart2_int_w(int state) { set_uart_interrupt(1, Bit, state); }
++	void set_uart_interrupt(int uart, int bit, int state);
++	void update_uart_interrupts(int uart);
++	void txd1_w(int state);
++	uint8_t uart_flags_r(int uart);
++
+ 	void check_interrupts();
+ 
+ 	// Static Memory Interface
+@@ -206,6 +224,7 @@ private:
+ 	};
+ 
+ 	required_device<arm7_cpu_device> m_maincpu;
++	required_device_array<clps711x_uart_device, 2> m_uart;
+ 
+ 	devcb_read8 m_lcd_dma_cb;
+ 	devcb_write_line m_buz_cb;
+@@ -218,6 +237,8 @@ private:
+ 	devcb_read8 m_pcm_in;
+ 	devcb_write8 m_pcm_out;
+ 
++	devcb_write_line::array<2> m_txd;
++
+ 	emu_timer *m_timer[2];
+ 
+ 	uint32_t m_memcfg[2];
+@@ -238,6 +259,9 @@ private:
+ 
+ 	uint8_t m_uartfcr[2]{};
+ 	uint8_t m_uartcon[2]{};
++	uint16_t m_uartbr[2]{};
++	uint8_t m_uartint[2]{};
++	uint8_t m_uartintm[2]{};
+ 
+ 	uint32_t m_rtc;
+ 	uint16_t m_pwrsr;
+-- 
+2.43.0
+

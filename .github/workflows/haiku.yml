@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0 OR BSD-2-Clause-Patent
+# 在 Haiku 虛擬機裡編譯、安裝並載入 dime；從 Actions 頁面手動執行。
+# Builds, installs and loads dime in a Haiku virtual machine; started by hand from the Actions page.
+name: haiku
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  haiku:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: 字表 / tables
+        run: |
+          make sources
+          make tables
+          mkdir -p haiku-out
+          cp build/tables/PHRASE.DTB build/tables/ASSOC.DTB haiku-out/
+          rm -rf build
+      - uses: vmactions/haiku-vm@v1
+        with:
+          run: |
+            uname -a
+            set -e
+            command -v gcc && command -v make || pkgman install -y gcc make haiku_devel
+            S=$(finddir B_USER_SETTINGS_DIRECTORY)/dime
+            mkdir -p "$S"
+            mv haiku-out/*.DTB "$S/"
+            make -C frontends/haiku
+            make -C frontends/haiku install
+            sleep 10
+            cp frontends/haiku/dime haiku-out/
+            fc-list 2>/dev/null | grep -i cjk || find /boot/system/data/fonts -iname '*cjk*' || true
+            screenshot --silent haiku-out/desktop.png || true
+            # 已載入才算成功 / it counts only when input_server has loaded the add-on
+            listimage | tee haiku-out/images.txt | grep input_server/methods/dime
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: haiku
+          path: haiku-out

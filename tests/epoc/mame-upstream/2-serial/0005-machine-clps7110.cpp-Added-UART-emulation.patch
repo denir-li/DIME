@@ -1,0 +1,868 @@
+From a4de2f3f4a87ce29d33b5ddf8de7af7f7e971c23 Mon Sep 17 00:00:00 2001
+From: Denir Li <denir-li@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 10:38:41 +0800
+Subject: [PATCH 5/6] machine/clps7110.cpp: Added UART emulation.
+
+* Implemented the internal UART as a separate device, as it is also used by the Psion Windermere.
+* psion/psion5.cpp, psion/osaris.cpp: Added RS-232 port.
+
+Assisted-by: Claude Opus 5.6 (claude-opus-5-6)
+---
+ scripts/src/machine.lua               |  12 ++
+ src/devices/machine/clps7110.cpp      |  74 ++++++-
+ src/devices/machine/clps7110.h        |  21 +-
+ src/devices/machine/clps711x_uart.cpp | 287 ++++++++++++++++++++++++++
+ src/devices/machine/clps711x_uart.h   |  96 +++++++++
+ src/mame/psion/osaris.cpp             |  12 +-
+ src/mame/psion/psion5.cpp             |  23 ++-
+ 7 files changed, 514 insertions(+), 11 deletions(-)
+ create mode 100644 src/devices/machine/clps711x_uart.cpp
+ create mode 100644 src/devices/machine/clps711x_uart.h
+
+diff --git a/scripts/src/machine.lua b/scripts/src/machine.lua
+index 12ae4630..0007a5a2 100644
+--- a/scripts/src/machine.lua
++++ b/scripts/src/machine.lua
+@@ -1145,6 +1145,18 @@ if MACHINES["CLPS7110"] then
+ 	}
+ end
+ 
++---------------------------------------------------
++--
++--@src/devices/machine/clps711x_uart.h,MACHINES["CLPS711X_UART"] = true
++---------------------------------------------------
++
++if MACHINES["CLPS711X_UART"] then
++	files {
++		MAME_DIR .. "src/devices/machine/clps711x_uart.cpp",
++		MAME_DIR .. "src/devices/machine/clps711x_uart.h",
++	}
++end
++
+ ---------------------------------------------------
+ --
+ --@src/devices/machine/com20020.h,MACHINES["COM20020"] = true
+diff --git a/src/devices/machine/clps7110.cpp b/src/devices/machine/clps7110.cpp
+index 5c580bf4..2b21e907 100644
+--- a/src/devices/machine/clps7110.cpp
++++ b/src/devices/machine/clps7110.cpp
+@@ -40,6 +40,7 @@ clps711x_device::clps711x_device(const machine_config &mconfig, device_type type
+ 	: device_t(mconfig, type, tag, owner, clock)
+ 	, device_video_interface(mconfig, *this, false)
+ 	, m_maincpu(*this, finder_base::DUMMY_TAG)
++	, m_uart(*this, "uart%u", 1U)
+ 	, m_lcd_dma_cb(*this, 0x00)
+ 	, m_buz_cb(*this)
+ 	, m_col_cb(*this)
+@@ -48,6 +49,7 @@ clps711x_device::clps711x_device(const machine_config &mconfig, device_type type
+ 	, m_port_w(*this)
+ 	, m_pcm_in(*this, 0)
+ 	, m_pcm_out(*this)
++	, m_txd(*this)
+ 	, m_id(id)
+ {
+ }
+@@ -63,6 +65,21 @@ clps7111_device::clps7111_device(const machine_config &mconfig, const char *tag,
+ }
+ 
+ 
++void clps711x_device::device_add_mconfig(machine_config &config)
++{
++	CLPS711X_UART(config, m_uart[0], DERIVED_CLOCK(1, 1));
++	m_uart[0]->txd_handler().set(FUNC(clps711x_device::txd1_w));
++	m_uart[0]->txint_handler().set(FUNC(clps711x_device::uart_irq_w<IRQ_UTXINT1>));
++	m_uart[0]->rxint_handler().set(FUNC(clps711x_device::uart_irq_w<IRQ_URXINT1>));
++	m_uart[0]->msint_handler().set(FUNC(clps711x_device::uart_irq_w<IRQ_UMSINT>));
++
++	CLPS711X_UART(config, m_uart[1], DERIVED_CLOCK(1, 1)); // CL-PS7111 only
++	m_uart[1]->txd_handler().set([this](int state) { m_txd[1](state); });
++	m_uart[1]->txint_handler().set(FUNC(clps711x_device::uart_irq_w<IRQ_UTXINT2>));
++	m_uart[1]->rxint_handler().set(FUNC(clps711x_device::uart_irq_w<IRQ_URXINT2>));
++}
++
++
+ void clps711x_device::device_start()
+ {
+ 	m_timer[0] = timer_alloc(FUNC(clps711x_device::update_timer), this);
+@@ -75,6 +92,7 @@ void clps711x_device::device_start()
+ 	save_item(NAME(m_memcfg));
+ 	save_item(NAME(m_dramcfg));
+ 	save_item(NAME(m_syscon));
++	save_item(NAME(m_ubrlcr));
+ 	save_item(NAME(m_sysflg1));
+ 	save_item(NAME(m_syncio));
+ 	save_item(NAME(m_pmpcon));
+@@ -103,6 +121,8 @@ void clps711x_device::device_reset()
+ 	m_dramcfg   = 0;
+ 	m_syscon[0] = 0;
+ 	m_syscon[1] = 0;
++	m_ubrlcr[0] = 0;
++	m_ubrlcr[1] = 0;
+ 	m_sysflg1 = (1 << 1) | (1 << 14) | (m_id << 29); // DCDET, PFFLG, ID
+ 
+ 	m_syncio = 0;
+@@ -183,6 +203,28 @@ void clps711x_device::medchg_w(int state)
+ 	check_interrupts();
+ }
+ 
++template <int Irq>
++void clps711x_device::uart_irq_w(int state)
++{
++	if (state)
++		m_int_status |= (1U << Irq);
++	else
++		m_int_status &= ~(1U << Irq);
++
++	check_interrupts();
++}
++
++void clps711x_device::txd1_w(int state)
++{
++	// TODO: UART1 drives the infrared LED instead when SIREN is set
++	m_txd[0](BIT(m_syscon[0], 15) ? 1 : state);
++}
++
++void clps711x_device::rxd1_w(int state)
++{
++	m_uart[0]->rxd_w(BIT(m_syscon[0], 15) ? 1 : state);
++}
++
+ void clps711x_device::check_interrupts()
+ {
+ 	LOGMASKED(LOG_IRQ, "Pending FIQs is %08x & %08x & %08x\n", m_int_status, m_int_mask, IRQ_FIQ_MASK);
+@@ -329,9 +371,12 @@ uint32_t clps711x_device::periphs_r(offs_t offset, uint32_t mem_mask)
+ 		data = m_sysflg1 | (m_rtcdiv << 16);
+ 		data |= (m_codec_rx.empty() ? 1 : 0) << 24;
+ 		data |= (m_codec_tx.full()  ? 1 : 0) << 25;
+-		//data |= (1 << 1);
+-		//data |= (1 << 8);
+-		//data |= (1 << 24);
++		data |= m_uart[0]->cts_r() << 8;
++		data |= m_uart[0]->dsr_r() << 9;
++		data |= m_uart[0]->dcd_r() << 10;
++		data |= m_uart[0]->busy_r() << 11;
++		data |= m_uart[0]->rx_empty_r() << 22;
++		data |= m_uart[0]->tx_full_r() << 23;
+ 		LOGMASKED(LOG_PWR, "%s: read  SYSFLG1 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_MEMCFG1:
+@@ -382,9 +427,12 @@ uint32_t clps711x_device::periphs_r(offs_t offset, uint32_t mem_mask)
+ 		break;
+ 	case REG_UARTDR1:
+ 		data = 0;
++		if (!machine().side_effects_disabled())
++			data = m_uart[0]->data_r();
+ 		LOGMASKED(LOG_UART, "%s: read  UARTDR1 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UBRLCR1:
++		data = m_ubrlcr[0];
+ 		LOGMASKED(LOG_UART, "%s: read  UBRLCR1 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_SYNCIO:
+@@ -410,8 +458,10 @@ uint32_t clps711x_device::periphs_r(offs_t offset, uint32_t mem_mask)
+ 		LOGMASKED(LOG_TMR, "%s: read  SYSCON2 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_SYSFLG2:
++		data = m_uart[1]->busy_r() << 11;
++		data |= m_uart[1]->rx_empty_r() << 22;
++		data |= m_uart[1]->tx_full_r() << 23;
+ 		LOGMASKED(LOG_TMR, "%s: read  SYSFLG2 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+-		data = 0;
+ 		break;
+ 	case REG_INTSR2:
+ 		data = m_int_status >> 16;
+@@ -423,9 +473,12 @@ uint32_t clps711x_device::periphs_r(offs_t offset, uint32_t mem_mask)
+ 		break;
+ 	case REG_UARTDR2:
+ 		data = 0;
++		if (!machine().side_effects_disabled())
++			data = m_uart[1]->data_r();
+ 		LOGMASKED(LOG_UART, "%s: read  UARTDR2 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_UBRLCR2:
++		data = m_ubrlcr[1];
+ 		LOGMASKED(LOG_UART, "%s: read  UBRLCR2 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 
+@@ -541,6 +594,7 @@ void clps711x_device::periphs_w(offs_t offset, uint32_t data, uint32_t mem_mask)
+ 			m_buz_cb(BIT(data, 9));
+ 		}
+ 		m_syscon[0] = data;
++		m_uart[0]->enable_w(BIT(data, 8));
+ 		LOGMASKED(LOG_LCD, "%s: write SYSCON1 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_MEMCFG1:
+@@ -592,9 +646,13 @@ void clps711x_device::periphs_w(offs_t offset, uint32_t data, uint32_t mem_mask)
+ 		break;
+ 	case REG_UARTDR1:
+ 		LOGMASKED(LOG_UART, "%s: write UARTDR1 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		m_uart[0]->data_w(data & 0xff);
+ 		break;
+ 	case REG_UBRLCR1:
+ 		LOGMASKED(LOG_UART, "%s: write UBRLCR1 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		m_ubrlcr[0] = data;
++		m_uart[0]->divisor_w(BIT(data, 0, 12));
++		m_uart[0]->line_control_w(BIT(data, 12, 7));
+ 		break;
+ 	case REG_SYNCIO:
+ 		LOGMASKED(LOG_PWR, "%s: write SYNCIO  = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+@@ -649,8 +707,7 @@ void clps711x_device::periphs_w(offs_t offset, uint32_t data, uint32_t mem_mask)
+ 		break;
+ 	case REG_UMSEOI:
+ 		LOGMASKED(LOG_INT, "%s: write UMSEOI  = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+-		m_int_status &= ~(1 << IRQ_UMSINT);
+-		check_interrupts();
++		m_uart[0]->msint_clear_w();
+ 		break;
+ 	case REG_COEOI:
+ 		LOGMASKED(LOG_INT, "%s: write COEOI   = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+@@ -670,6 +727,7 @@ void clps711x_device::periphs_w(offs_t offset, uint32_t data, uint32_t mem_mask)
+ 		break;
+ 	case REG_SYSCON2:
+ 		m_syscon[1] = data;
++		m_uart[1]->enable_w(BIT(data, 8));
+ 		LOGMASKED(LOG_TMR, "%s: write SYSCON2 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+ 		break;
+ 	case REG_INTMR2:
+@@ -680,9 +738,13 @@ void clps711x_device::periphs_w(offs_t offset, uint32_t data, uint32_t mem_mask)
+ 		break;
+ 	case REG_UARTDR2:
+ 		LOGMASKED(LOG_UART, "%s: write UARTDR2 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		m_uart[1]->data_w(data & 0xff);
+ 		break;
+ 	case REG_UBRLCR2:
+ 		LOGMASKED(LOG_UART, "%s: write UBRLCR2 = %08x & %08x\n", machine().describe_context(), data, mem_mask);
++		m_ubrlcr[1] = data;
++		m_uart[1]->divisor_w(BIT(data, 0, 12));
++		m_uart[1]->line_control_w(BIT(data, 12, 7));
+ 		break;
+ 	case REG_KBDEOI:
+ 		LOGMASKED(LOG_INT, "%s: write KBDEOI  = %08x & %08x\n", machine().describe_context(), data, mem_mask);
+diff --git a/src/devices/machine/clps7110.h b/src/devices/machine/clps7110.h
+index 55204893..02bdb5f2 100644
+--- a/src/devices/machine/clps7110.h
++++ b/src/devices/machine/clps7110.h
+@@ -11,6 +11,8 @@
+ 
+ #pragma once
+ 
++#include "clps711x_uart.h"
++
+ #include "cpu/arm7/arm7.h"
+ 
+ 
+@@ -20,8 +22,6 @@ class clps711x_device : public device_t,
+ public:
+ 	void set_screen_origin(uint16_t x_offset, uint16_t y_offset) { m_lcd_x_offset = x_offset; m_lcd_y_offset = y_offset; }
+ 
+-	static constexpr feature_type unemulated_features() { return feature::COMMS; }
+-
+ 	template <typename T> void set_cpu_tag(T &&tag) { m_maincpu.set_tag(std::forward<T>(tag)); }
+ 
+ 	// callbacks
+@@ -44,12 +44,21 @@ public:
+ 	auto pcm_in() { return m_pcm_in.bind(); }
+ 	auto pcm_out() { return m_pcm_out.bind(); }
+ 
++	auto txd1() { return m_txd[0].bind(); }
++	auto txd2() { return m_txd[1].bind(); }
++
+ 	void extfiq_w(int state);
+ 	void eint1_w(int state);
+ 	void eint2_w(int state);
+ 	void eint3_w(int state);
+ 	void medchg_w(int state);
+ 
++	void rxd1_w(int state);
++	void rxd2_w(int state) { m_uart[1]->rxd_w(state); }
++	void cts_w(int state) { m_uart[0]->cts_w(state); }
++	void dsr_w(int state) { m_uart[0]->dsr_w(state); }
++	void dcd_w(int state) { m_uart[0]->dcd_w(state); }
++
+ 	uint32_t periphs_r(offs_t offset, uint32_t mem_mask = ~0);
+ 	void periphs_w(offs_t offset, uint32_t data, uint32_t mem_mask = ~0);
+ 
+@@ -61,12 +70,16 @@ protected:
+ 	// device_t overrides
+ 	virtual void device_start() override ATTR_COLD;
+ 	virtual void device_reset() override ATTR_COLD;
++	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD;
+ 
+ private:
+ 	TIMER_CALLBACK_MEMBER(update_timer);
+ 	TIMER_CALLBACK_MEMBER(update_rtc);
+ 	TIMER_CALLBACK_MEMBER(update_codec);
+ 
++	template <int Irq> void uart_irq_w(int state);
++	void txd1_w(int state);
++
+ 	void check_interrupts();
+ 
+ 	// CL-PS7110/CL-PS7111
+@@ -168,6 +181,7 @@ private:
+ 	};
+ 
+ 	required_device<arm7_cpu_device> m_maincpu;
++	required_device_array<clps711x_uart_device, 2> m_uart;
+ 
+ 	devcb_read8 m_lcd_dma_cb;
+ 	devcb_write_line m_buz_cb;
+@@ -180,6 +194,8 @@ private:
+ 	devcb_read8 m_pcm_in;
+ 	devcb_write8 m_pcm_out;
+ 
++	devcb_write_line::array<2> m_txd;
++
+ 	emu_timer *m_timer[2];
+ 	emu_timer *m_rtc_ticker;
+ 	emu_timer *m_codec_timer;
+@@ -189,6 +205,7 @@ private:
+ 	uint32_t m_memcfg[2];
+ 	uint16_t m_dramcfg;
+ 	uint32_t m_syscon[2];
++	uint32_t m_ubrlcr[2];
+ 	uint32_t m_sysflg1;
+ 	uint16_t m_syncio;
+ 	uint16_t m_pmpcon;
+diff --git a/src/devices/machine/clps711x_uart.cpp b/src/devices/machine/clps711x_uart.cpp
+new file mode 100644
+index 00000000..31b5c3a6
+--- /dev/null
++++ b/src/devices/machine/clps711x_uart.cpp
+@@ -0,0 +1,287 @@
++// license:BSD-3-Clause
++// copyright-holders:Denir Li
++/***************************************************************************
++
++    CL-PS711x internal UART
++
++    16-byte FIFOs, programmable bit rate and line control, and optional
++    modem control inputs. The Psion Windermere uses the same UART behind a
++    different register layout.
++
++    Line control bits:
++      0   BREAK    force TXD low
++      1   PRTEN    parity enable
++      2   EVENPRT  even parity
++      3   XSTOP    extra stop bit
++      4   FIFOEN   FIFO enable
++      5-6 WRDLEN   word length (5-8 bits)
++
++    TODO:
++    - IrDA encoder
++
++***************************************************************************/
++
++#include "emu.h"
++#include "clps711x_uart.h"
++
++#define LOG_CONFIG  (1U << 1)
++#define LOG_DATA    (1U << 2)
++
++#define VERBOSE     (0)
++#include "logmacro.h"
++
++
++DEFINE_DEVICE_TYPE(CLPS711X_UART, clps711x_uart_device, "clps711x_uart", "CL-PS711x UART")
++
++clps711x_uart_device::clps711x_uart_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
++	: device_t(mconfig, CLPS711X_UART, tag, owner, clock)
++	, device_serial_interface(mconfig, *this)
++	, m_txd_handler(*this)
++	, m_txint_handler(*this)
++	, m_rxint_handler(*this)
++	, m_msint_handler(*this)
++	, m_rx_timer(nullptr)
++	, m_modem_lines(0x07)
++{
++}
++
++
++void clps711x_uart_device::device_start()
++{
++	m_rx_timer = timer_alloc(FUNC(clps711x_uart_device::rx_timeout), this);
++
++	save_item(NAME(m_rx_fifo));
++	save_item(NAME(m_rx_head));
++	save_item(NAME(m_rx_count));
++	save_item(NAME(m_tx_fifo));
++	save_item(NAME(m_tx_head));
++	save_item(NAME(m_tx_count));
++	save_item(NAME(m_divisor));
++	save_item(NAME(m_line_control));
++	save_item(NAME(m_modem_lines));
++	save_item(NAME(m_enable));
++	save_item(NAME(m_rx_timed_out));
++	save_item(NAME(m_rx_overrun));
++	save_item(NAME(m_modem_changed));
++}
++
++void clps711x_uart_device::device_reset()
++{
++	m_divisor = 0;
++	m_line_control = 0;
++	m_enable = false;
++	m_modem_changed = false;
++
++	clear_fifos();
++	transmit_register_reset();
++	receive_register_reset();
++	update_format();
++
++	m_txd_handler(1);
++	update_interrupts();
++}
++
++
++void clps711x_uart_device::clear_fifos()
++{
++	std::fill(std::begin(m_rx_fifo), std::end(m_rx_fifo), 0);
++	std::fill(std::begin(m_tx_fifo), std::end(m_tx_fifo), 0);
++	m_rx_head = m_rx_count = 0;
++	m_tx_head = m_tx_count = 0;
++	m_rx_timed_out = false;
++	m_rx_overrun = false;
++	m_rx_timer->adjust(attotime::never);
++}
++
++void clps711x_uart_device::update_format()
++{
++	const int data_bits = 5 + BIT(m_line_control, 5, 2);
++	const parity_t parity = !BIT(m_line_control, 1) ? PARITY_NONE : BIT(m_line_control, 2) ? PARITY_EVEN : PARITY_ODD;
++	const stop_bits_t stop_bits = BIT(m_line_control, 3) ? STOP_BITS_2 : STOP_BITS_1;
++
++	set_data_frame(1, data_bits, parity, stop_bits);
++	set_rate(attotime::from_ticks(16 * (m_divisor + 1), clock()));
++
++	LOGMASKED(LOG_CONFIG, "%s: %u baud, %u data bits, parity %s, %s stop bits\n", machine().describe_context(),
++			clock() / (16 * (m_divisor + 1)), data_bits, parity_tostring(parity), stop_bits_tostring(stop_bits));
++}
++
++void clps711x_uart_device::update_interrupts()
++{
++	bool rxint = false;
++	bool txint = false;
++
++	if (m_enable)
++	{
++		if (BIT(m_line_control, 4))
++		{
++			rxint = (m_rx_count >= FIFO_SIZE / 2) || (m_rx_count && m_rx_timed_out);
++			txint = m_tx_count <= FIFO_SIZE / 2;
++		}
++		else
++		{
++			rxint = m_rx_count;
++			txint = !m_tx_count;
++		}
++	}
++
++	m_rxint_handler(rxint ? ASSERT_LINE : CLEAR_LINE);
++	m_txint_handler(txint ? ASSERT_LINE : CLEAR_LINE);
++	m_msint_handler(m_modem_changed ? ASSERT_LINE : CLEAR_LINE);
++}
++
++void clps711x_uart_device::set_modem_line(int bit, int state)
++{
++	const uint8_t lines = (m_modem_lines & ~(1 << bit)) | (state ? (1 << bit) : 0);
++	if (lines != m_modem_lines)
++	{
++		m_modem_lines = lines;
++		m_modem_changed = true;
++		update_interrupts();
++	}
++}
++
++
++uint16_t clps711x_uart_device::data_r()
++{
++	uint16_t data = 0;
++
++	if (m_rx_count)
++	{
++		data = m_rx_fifo[m_rx_head];
++		m_rx_head = (m_rx_head + 1) % FIFO_SIZE;
++		m_rx_count--;
++	}
++	if (m_rx_overrun)
++	{
++		data |= 1 << 10;
++		m_rx_overrun = false;
++	}
++	if (!m_rx_count)
++		m_rx_timed_out = false;
++
++	LOGMASKED(LOG_DATA, "%s: read data %03x\n", machine().describe_context(), data);
++	update_interrupts();
++
++	return data;
++}
++
++void clps711x_uart_device::data_w(uint8_t data)
++{
++	LOGMASKED(LOG_DATA, "%s: write data %02x\n", machine().describe_context(), data);
++
++	if (m_tx_count < fifo_depth())
++	{
++		m_tx_fifo[(m_tx_head + m_tx_count) % FIFO_SIZE] = data;
++		m_tx_count++;
++	}
++
++	transmit();
++	update_interrupts();
++}
++
++void clps711x_uart_device::enable_w(int state)
++{
++	if (m_enable == bool(state))
++		return;
++
++	LOGMASKED(LOG_CONFIG, "%s: UART %s\n", machine().describe_context(), state ? "enabled" : "disabled");
++	m_enable = bool(state);
++
++	clear_fifos();
++	transmit_register_reset();
++	receive_register_reset();
++	m_txd_handler(BIT(m_line_control, 0) ? 0 : 1);
++	update_interrupts();
++}
++
++void clps711x_uart_device::divisor_w(uint16_t data)
++{
++	data &= 0x0fff;
++	if (m_divisor != data)
++	{
++		m_divisor = data;
++		update_format();
++	}
++}
++
++void clps711x_uart_device::line_control_w(uint8_t data)
++{
++	const uint8_t changed = m_line_control ^ data;
++	m_line_control = data;
++
++	if (changed & 0x6e)
++		update_format();
++
++	if (BIT(changed, 0))
++		m_txd_handler(BIT(data, 0) ? 0 : 1);
++
++	update_interrupts();
++}
++
++void clps711x_uart_device::msint_clear_w()
++{
++	m_modem_changed = false;
++	update_interrupts();
++}
++
++
++void clps711x_uart_device::transmit()
++{
++	if (m_enable && m_tx_count && is_transmit_register_empty())
++	{
++		transmit_register_setup(m_tx_fifo[m_tx_head]);
++		m_tx_head = (m_tx_head + 1) % FIFO_SIZE;
++		m_tx_count--;
++	}
++}
++
++void clps711x_uart_device::tra_callback()
++{
++	const int state = transmit_register_get_data_bit();
++	m_txd_handler(BIT(m_line_control, 0) ? 0 : state);
++}
++
++void clps711x_uart_device::tra_complete()
++{
++	transmit();
++	update_interrupts();
++}
++
++void clps711x_uart_device::rcv_complete()
++{
++	receive_register_extract();
++
++	if (!m_enable)
++		return;
++
++	if (m_rx_count < fifo_depth())
++	{
++		uint16_t data = get_received_char();
++		if (is_receive_framing_error())
++			data |= 1 << 8;
++		if (is_receive_parity_error())
++			data |= 1 << 9;
++
++		m_rx_fifo[(m_rx_head + m_rx_count) % FIFO_SIZE] = data;
++		m_rx_count++;
++	}
++	else
++	{
++		LOGMASKED(LOG_DATA, "receive overrun\n");
++		m_rx_overrun = true;
++	}
++
++	// interrupt when nothing else is received for three character times
++	const int bits = 7 + BIT(m_line_control, 5, 2) + BIT(m_line_control, 1) + BIT(m_line_control, 3);
++	m_rx_timed_out = false;
++	m_rx_timer->adjust(attotime::from_ticks(16 * (m_divisor + 1) * bits * 3, clock()));
++
++	update_interrupts();
++}
++
++TIMER_CALLBACK_MEMBER(clps711x_uart_device::rx_timeout)
++{
++	m_rx_timed_out = m_rx_count;
++	update_interrupts();
++}
+diff --git a/src/devices/machine/clps711x_uart.h b/src/devices/machine/clps711x_uart.h
+new file mode 100644
+index 00000000..c1d48bc8
+--- /dev/null
++++ b/src/devices/machine/clps711x_uart.h
+@@ -0,0 +1,96 @@
++// license:BSD-3-Clause
++// copyright-holders:Denir Li
++/***************************************************************************
++
++    CL-PS711x internal UART
++
++***************************************************************************/
++
++#ifndef MAME_MACHINE_CLPS711X_UART_H
++#define MAME_MACHINE_CLPS711X_UART_H
++
++#pragma once
++
++#include "diserial.h"
++
++
++class clps711x_uart_device : public device_t, public device_serial_interface
++{
++public:
++	clps711x_uart_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock);
++
++	// callbacks
++	auto txd_handler() { return m_txd_handler.bind(); }
++	auto txint_handler() { return m_txint_handler.bind(); }
++	auto rxint_handler() { return m_rxint_handler.bind(); }
++	auto msint_handler() { return m_msint_handler.bind(); }
++
++	// line inputs
++	void rxd_w(int state) { rx_w(state); }
++	void cts_w(int state) { set_modem_line(0, state); }
++	void dsr_w(int state) { set_modem_line(1, state); }
++	void dcd_w(int state) { set_modem_line(2, state); }
++
++	// host interface
++	uint16_t data_r();
++	void data_w(uint8_t data);
++	void enable_w(int state);
++	void divisor_w(uint16_t data);
++	void line_control_w(uint8_t data);
++	void msint_clear_w();
++
++	int cts_r() const { return BIT(m_modem_lines, 0); }
++	int dsr_r() const { return BIT(m_modem_lines, 1); }
++	int dcd_r() const { return BIT(m_modem_lines, 2); }
++	int busy_r() const { return m_tx_count || !is_transmit_register_empty(); }
++	int rx_empty_r() const { return !m_rx_count; }
++	int tx_full_r() const { return m_tx_count >= fifo_depth(); }
++
++protected:
++	// device_t overrides
++	virtual void device_start() override ATTR_COLD;
++	virtual void device_reset() override ATTR_COLD;
++
++	// device_serial_interface overrides
++	virtual void tra_callback() override;
++	virtual void tra_complete() override;
++	virtual void rcv_complete() override;
++
++private:
++	TIMER_CALLBACK_MEMBER(rx_timeout);
++
++	static constexpr uint8_t FIFO_SIZE = 16;
++
++	uint8_t fifo_depth() const { return BIT(m_line_control, 4) ? FIFO_SIZE : 1; }
++	void clear_fifos();
++	void set_modem_line(int bit, int state);
++	void update_format();
++	void update_interrupts();
++	void transmit();
++
++	devcb_write_line m_txd_handler;
++	devcb_write_line m_txint_handler;
++	devcb_write_line m_rxint_handler;
++	devcb_write_line m_msint_handler;
++
++	emu_timer *m_rx_timer;
++
++	uint16_t m_rx_fifo[FIFO_SIZE];
++	uint8_t  m_rx_head;
++	uint8_t  m_rx_count;
++	uint8_t  m_tx_fifo[FIFO_SIZE];
++	uint8_t  m_tx_head;
++	uint8_t  m_tx_count;
++
++	uint16_t m_divisor;
++	uint8_t  m_line_control;
++	uint8_t  m_modem_lines;
++	bool     m_enable;
++	bool     m_rx_timed_out;
++	bool     m_rx_overrun;
++	bool     m_modem_changed;
++};
++
++DECLARE_DEVICE_TYPE(CLPS711X_UART, clps711x_uart_device)
++
++#endif // MAME_MACHINE_CLPS711X_UART_H
+diff --git a/src/mame/psion/osaris.cpp b/src/mame/psion/osaris.cpp
+index 3220c401..93eb603e 100644
+--- a/src/mame/psion/osaris.cpp
++++ b/src/mame/psion/osaris.cpp
+@@ -5,13 +5,14 @@
+     Oregon Scientific Osaris (EPOC R4)
+ 
+     TODO:
+-    - UART support
++    - Infrared port
+ 
+ ****************************************************************************/
+ 
+ #include "emu.h"
+ 
+ #include "bus/pccard/ataflash.h"
++#include "bus/rs232/rs232.h"
+ #include "cpu/arm7/arm7.h"
+ #include "machine/adc1213x.h"
+ #include "machine/clps6700.h"
+@@ -39,6 +40,7 @@ public:
+ 		, m_soc(*this, "soc")
+ 		, m_clps6700(*this, "clps6700")
+ 		, m_pccard(*this, "pccard")
++		, m_rs232(*this, "rs232")
+ 		, m_ram(*this, "ram")
+ 		, m_nvram(*this, "nvram")
+ 		, m_eeprom(*this, "eeprom")
+@@ -75,6 +77,7 @@ private:
+ 	required_device<clps711x_device> m_soc;
+ 	required_device<clps6700_device> m_clps6700;
+ 	required_device<pccard_slot_device> m_pccard;
++	required_device<rs232_port_device> m_rs232;
+ 	required_device<ram_device> m_ram;
+ 	required_device<nvram_device> m_nvram;
+ 	required_device<eeprom_serial_93cxx_device> m_eeprom;
+@@ -407,6 +410,7 @@ void osaris_state::osaris(machine_config &config)
+ 	m_soc->portb_w().append(m_eeprom, FUNC(eeprom_serial_93cxx_device::clk_write)).bit(2);
+ 	m_soc->portd_w().set(m_eeprom, FUNC(eeprom_serial_93cxx_device::di_write)).bit(6);
+ 	//m_soc->porte_w().set(FUNC(psion5_state::backlight_w)).bit(2);
++	m_soc->txd1().set(m_rs232, FUNC(rs232_port_device::write_txd));
+ 	m_soc->buz_cb().set(m_buzzer, FUNC(speaker_sound_device::level_w));
+ 	m_soc->col_cb().set([this](uint8_t data) { m_kbd_scan = data; });
+ 	m_soc->adc_r().set(FUNC(osaris_state::adc12138_r)); // TODO: verify ADC type
+@@ -436,6 +440,12 @@ void osaris_state::osaris(machine_config &config)
+ 
+ 	ADC12138(config, "adc");
+ 
++	RS232_PORT(config, m_rs232, default_rs232_devices, nullptr);
++	m_rs232->rxd_handler().set(m_soc, FUNC(clps711x_device::rxd1_w));
++	m_rs232->cts_handler().set(m_soc, FUNC(clps711x_device::cts_w));
++	m_rs232->dsr_handler().set(m_soc, FUNC(clps711x_device::dsr_w)).invert();
++	m_rs232->dcd_handler().set(m_soc, FUNC(clps711x_device::dcd_w));
++
+ 	CLPS6700(config, m_clps6700).set_pccard(m_pccard);
+ 	m_clps6700->pirq_handler().set(m_soc, FUNC(clps7111_device::extfiq_w));
+ 
+diff --git a/src/mame/psion/psion5.cpp b/src/mame/psion/psion5.cpp
+index f526460f..5102f2a5 100644
+--- a/src/mame/psion/psion5.cpp
++++ b/src/mame/psion/psion5.cpp
+@@ -5,7 +5,7 @@
+     Psion Series 5 (EPOC R3)
+ 
+     TODO:
+-    - UART support
++    - Infrared port
+ 
+ ****************************************************************************/
+ 
+@@ -14,6 +14,7 @@
+ #include "etna.h"
+ 
+ #include "bus/pccard/ataflash.h"
++#include "bus/rs232/rs232.h"
+ #include "cpu/arm7/arm7.h"
+ #include "machine/adc1213x.h"
+ #include "machine/clps7110.h"
+@@ -40,6 +41,7 @@ public:
+ 		, m_soc(*this, "soc")
+ 		, m_etna(*this, "etna")
+ 		, m_pccard(*this, "pccard")
++		, m_rs232(*this, "rs232")
+ 		, m_ram(*this, "ram")
+ 		, m_nvram(*this, "nvram")
+ 		, m_eeprom(*this, "eeprom")
+@@ -72,6 +74,7 @@ private:
+ 
+ 	uint8_t keyboard_r();
+ 	void portb_w(uint8_t data);
++	void portc_w(uint8_t data);
+ 	void portd_w(uint8_t data);
+ 	uint16_t adc_r(offs_t offset);
+ 	uint32_t pccard_r(offs_t offset, uint32_t mem_mask = ~0);
+@@ -84,6 +87,7 @@ private:
+ 	required_device<clps7110_device> m_soc;
+ 	required_device<etna_device> m_etna;
+ 	required_device<pccard_slot_device> m_pccard;
++	required_device<rs232_port_device> m_rs232;
+ 	required_device<ram_device> m_ram;
+ 	required_device<nvram_device> m_nvram;
+ 	required_device<eeprom_serial_93cxx_device> m_eeprom;
+@@ -174,6 +178,14 @@ void psion5_state::portb_w(uint8_t data)
+ 	m_eeprom->clk_write(BIT(data, 1));
+ }
+ 
++void psion5_state::portc_w(uint8_t data)
++{
++	m_rs232->write_rts(BIT(data, 0));
++	m_rs232->write_dtr(BIT(data, 1));
++
++	// TODO: backlight BIT(data, 4)
++}
++
+ void psion5_state::portd_w(uint8_t data)
+ {
+ 	m_codec->pdn_w(BIT(data, 0)); // CODEN
+@@ -422,11 +434,12 @@ void psion5_state::psion5(machine_config &config)
+ 	m_soc->lcd_dma_cb().set(m_ram, FUNC(ram_device::read));
+ 	m_soc->porta_r().set(FUNC(psion5_state::keyboard_r));
+ 	m_soc->portb_w().set(FUNC(psion5_state::portb_w));
+-	//m_soc->portc_w().set(FUNC(psion5_state::backlight_w)).bit(4);
++	m_soc->portc_w().set(FUNC(psion5_state::portc_w));
+ 	//m_soc->portd_r().set_constant(0x80); // CF fail (active low)
+ 	m_soc->portd_w().set(FUNC(psion5_state::portd_w));
+ 	m_soc->pcm_in().set(m_codec, FUNC(psion_codec_device::pcm_out));
+ 	m_soc->pcm_out().set(m_codec, FUNC(psion_codec_device::pcm_in));
++	m_soc->txd1().set(m_rs232, FUNC(rs232_port_device::write_txd));
+ 	m_soc->buz_cb().set(m_buzzer, FUNC(speaker_sound_device::level_w));
+ 	m_soc->col_cb().set([this](uint8_t data) { m_kbd_scan = data; });
+ 	m_soc->adc_r().set(FUNC(psion5_state::adc_r));
+@@ -466,6 +479,12 @@ void psion5_state::psion5(machine_config &config)
+ 	EEPROM_93C06_16BIT(config, m_eeprom); // 93S06
+ 	m_eeprom->enable_streaming(true);
+ 
++	RS232_PORT(config, m_rs232, default_rs232_devices, nullptr);
++	m_rs232->rxd_handler().set(m_soc, FUNC(clps711x_device::rxd1_w));
++	m_rs232->cts_handler().set(m_soc, FUNC(clps711x_device::cts_w));
++	m_rs232->dsr_handler().set(m_soc, FUNC(clps711x_device::dsr_w)).invert();
++	m_rs232->dcd_handler().set(m_soc, FUNC(clps711x_device::dcd_w));
++
+ 	PSION_CODEC(config, m_codec, 8000).add_route(ALL_OUTPUTS, "mono", 1.0); // TODO: MSM7702
+ 
+ 	SPEAKER(config, "mono").front_center();
+-- 
+2.43.0
+

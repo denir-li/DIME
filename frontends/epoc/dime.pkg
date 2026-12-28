@@ -1,0 +1,21 @@
+; SPDX-License-Identifier: Apache-2.0 OR BSD-2-Clause-Patent
+; 字表、編碼表、點陣字、設定檔只裝一份在 \System\Fep\，DIME.FEP 和 DIMEPOP 共用
+; tables, font and DIME.CFG are installed once in \System\Fep\ and shared by DIME.FEP and DIMEPOP
+&EN
+#{"dime"},(0x0D1E0001),0,89,0
+"DIME.FEP"-"!:\System\Fep\DIME.FEP"
+"PHRASE.DTB"-"!:\System\Fep\PHRASE.DTB"
+"ASSOC.DTB"-"!:\System\Fep\ASSOC.DTB"
+"CP950.DTB"-"!:\System\Fep\CP950.DTB"
+"DIMEGLY.BIN"-"!:\System\Fep\DIMEGLY.BIN"
+"DIME.CFG"-"!:\System\Fep\DIME.CFG"
+"DIMESET.EXE"-"!:\Dime\DIMESET.EXE"
+"DIMEPOP.EXE"-"!:\Dime\DIMEPOP.EXE"
+"DIMEJOIN.EXE"-"!:\Dime\DIMEJOIN.EXE"
+; 漢字轉碼；需要其他編碼或日文新字體時，把對應的 .DCT 也放進 \Dime\
+; text conversion; copy more .DCT files to \Dime\ for other encodings or Japanese forms
+"DIMECONV.EXE"-"!:\Dime\DIMECONV.EXE"
+"S2T.DCT"-"!:\Dime\S2T.DCT"
+"T2S.DCT"-"!:\Dime\T2S.DCT"
+"BIG5.DCT"-"!:\Dime\BIG5.DCT"
+"GBK.DCT"-"!:\Dime\GBK.DCT"

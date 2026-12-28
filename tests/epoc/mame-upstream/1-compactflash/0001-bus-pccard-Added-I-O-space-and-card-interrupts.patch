@@ -1,0 +1,309 @@
+From a050c8bbe05a729a99fc57785791e63a631e940e Mon Sep 17 00:00:00 2001
+From: Denir Li <denir-li@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 09:59:25 +0800
+Subject: [PATCH 1/3] bus/pccard: Added I/O space and card interrupts.
+
+* Added I/O space accessors and an IREQ output to the PC Card interface and slot.
+* ataflash.cpp: Implemented the contiguous I/O mapped configuration, drive IREQ when a configuration index is selected, and save the configuration registers.
+
+Assisted-by: Claude Opus 5.6 (claude-opus-5-6)
+---
+ src/devices/bus/pccard/ataflash.cpp | 117 ++++++++++++++++++++++++++++
+ src/devices/bus/pccard/ataflash.h   |   7 +-
+ src/devices/bus/pccard/pccard.cpp   |  36 ++++++++-
+ src/devices/bus/pccard/pccard.h     |   7 ++
+ 4 files changed, 165 insertions(+), 2 deletions(-)
+
+diff --git a/src/devices/bus/pccard/ataflash.cpp b/src/devices/bus/pccard/ataflash.cpp
+index a10878d1..afe781f9 100644
+--- a/src/devices/bus/pccard/ataflash.cpp
++++ b/src/devices/bus/pccard/ataflash.cpp
+@@ -18,6 +18,9 @@ ata_flash_pccard_device::ata_flash_pccard_device(const machine_config &mconfig,
+ ata_flash_pccard_device::ata_flash_pccard_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock)
+ 	: cf_device_base(mconfig, type, tag, owner, clock)
+ 	, device_pccard_interface(mconfig, *this)
++	, m_configuration_option(0)
++	, m_configuration_and_status(0)
++	, m_pin_replacement(0)
+ {
+ }
+ 
+@@ -25,6 +28,10 @@ void ata_flash_pccard_device::device_start()
+ {
+ 	cf_device_base::device_start();
+ 
++	save_item(NAME(m_configuration_option));
++	save_item(NAME(m_configuration_and_status));
++	save_item(NAME(m_pin_replacement));
++
+ 	m_cd1_cb(0);
+ 	m_cd2_cb(0);
+ }
+@@ -232,6 +239,116 @@ void ata_flash_pccard_device::write_reg(offs_t offset, uint16_t data, uint16_t m
+ 	}
+ }
+ 
++// Contiguous I/O mapped configuration, the card decodes A0 to A3 only:
++//   0      data
++//   1-7    task file
++//   8-9    data (duplicate)
++//   d      error/feature (duplicate)
++//   e      alternate status/device control
++//   f      drive address
++uint8_t ata_flash_pccard_device::read_io_byte(offs_t offset)
++{
++	PAIR16 data; data.w = 0xffff;
++	switch (offset)
++	{
++	case 0x8:
++	case 0x9:
++		command_r(0, data, 0x00ff);
++		break;
++
++	case 0xa:
++	case 0xb:
++	case 0xc:
++		break;
++
++	case 0xd:
++		command_r(1, data, 0x00ff);
++		break;
++
++	case 0xe:
++	case 0xf:
++		control_r(offset & 7, data, 0x00ff);
++		break;
++
++	default:
++		command_r(offset, data, 0x00ff);
++		break;
++	}
++	return data.b.l;
++}
++
++void ata_flash_pccard_device::write_io_byte(offs_t offset, uint8_t data)
++{
++	switch (offset)
++	{
++	case 0x8:
++	case 0x9:
++		command_w(0, data, 0x00ff);
++		break;
++
++	case 0xa:
++	case 0xb:
++	case 0xc:
++		break;
++
++	case 0xd:
++		command_w(1, data, 0x00ff);
++		break;
++
++	case 0xe:
++	case 0xf:
++		control_w(offset & 7, data, 0x00ff);
++		break;
++
++	default:
++		command_w(offset, data, 0x00ff);
++		break;
++	}
++}
++
++uint16_t ata_flash_pccard_device::read_io(offs_t offset, uint16_t mem_mask)
++{
++	offset = (offset & 7) << 1;
++
++	// 16-bit access to the data register
++	if (mem_mask == 0xffff && !(offset & 7))
++	{
++		PAIR16 data; data.w = 0xffff;
++		command_r(0, data, 0xffff);
++		return data.w;
++	}
++
++	uint16_t data = 0xffff;
++	if (ACCESSING_BITS_0_7)
++		data = (data & 0xff00) | read_io_byte(offset);
++	if (ACCESSING_BITS_8_15)
++		data = (data & 0x00ff) | (read_io_byte(offset | 1) << 8);
++	return data;
++}
++
++void ata_flash_pccard_device::write_io(offs_t offset, uint16_t data, uint16_t mem_mask)
++{
++	offset = (offset & 7) << 1;
++
++	// 16-bit access to the data register
++	if (mem_mask == 0xffff && !(offset & 7))
++	{
++		command_w(0, data, 0xffff);
++		return;
++	}
++
++	if (ACCESSING_BITS_0_7)
++		write_io_byte(offset, data & 0xff);
++	if (ACCESSING_BITS_8_15)
++		write_io_byte(offset | 1, data >> 8);
++}
++
++void ata_flash_pccard_device::set_irq_out(int state)
++{
++	// the pin is RDY/-BSY until a configuration index selects the I/O interface
++	m_ireq_cb((m_configuration_option & 0x3f) ? state : CLEAR_LINE);
++}
++
+ void ata_flash_pccard_device::ide_build_identify_device()
+ {
+ 	cf_device_base::ide_build_identify_device();
+diff --git a/src/devices/bus/pccard/ataflash.h b/src/devices/bus/pccard/ataflash.h
+index ac85d927..ba01e6db 100644
+--- a/src/devices/bus/pccard/ataflash.h
++++ b/src/devices/bus/pccard/ataflash.h
+@@ -17,6 +17,8 @@ public:
+ 	virtual void write_memory(offs_t offset, uint16_t data, uint16_t mem_mask = ~0) override;
+ 	virtual uint16_t read_reg(offs_t offset, uint16_t mem_mask = ~0) override;
+ 	virtual void write_reg(offs_t offset, uint16_t data, uint16_t mem_mask = ~0) override;
++	virtual uint16_t read_io(offs_t offset, uint16_t mem_mask = ~0) override;
++	virtual void write_io(offs_t offset, uint16_t data, uint16_t mem_mask = ~0) override;
+ 
+ protected:
+ 	ata_flash_pccard_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock);
+@@ -28,11 +30,14 @@ protected:
+ private:
+ 	// device_ata_hle_interface implementation
+ 	virtual void ide_build_identify_device() override;
+-	virtual void set_irq_out(int state) override { }
++	virtual void set_irq_out(int state) override;
+ 	virtual void set_dmarq_out(int state) override { }
+ 	virtual void set_dasp_out(int state) override { }
+ 	virtual void set_pdiag_out(int state) override { }
+ 
++	uint8_t read_io_byte(offs_t offset);
++	void write_io_byte(offs_t offset, uint8_t data);
++
+ 	std::vector<uint8_t> m_cis;
+ 	uint8_t m_configuration_option;
+ 	uint8_t m_configuration_and_status;
+diff --git a/src/devices/bus/pccard/pccard.cpp b/src/devices/bus/pccard/pccard.cpp
+index f90d0151..3ecd5268 100644
+--- a/src/devices/bus/pccard/pccard.cpp
++++ b/src/devices/bus/pccard/pccard.cpp
+@@ -12,7 +12,8 @@ device_pccard_interface::device_pccard_interface(const machine_config &mconfig,
+ 	m_cd2_cb(*this),
+ 	m_bvd1_cb(*this),
+ 	m_bvd2_cb(*this),
+-	m_wp_cb(*this)
++	m_wp_cb(*this),
++	m_ireq_cb(*this)
+ {
+ }
+ 
+@@ -42,6 +43,19 @@ void device_pccard_interface::write_reg(offs_t offset, uint16_t data, uint16_t m
+ 		device().logerror("unhandled register write %08x %04x %04x\n", offset, data, mem_mask);
+ }
+ 
++uint16_t device_pccard_interface::read_io(offs_t offset, uint16_t mem_mask)
++{
++	if (VERBOSE & LOG_GENERAL)
++		device().logerror("unhandled I/O read %08x %04x\n", offset, mem_mask);
++	return 0xffff;
++}
++
++void device_pccard_interface::write_io(offs_t offset, uint16_t data, uint16_t mem_mask)
++{
++	if (VERBOSE & LOG_GENERAL)
++		device().logerror("unhandled I/O write %08x %04x %04x\n", offset, data, mem_mask);
++}
++
+ pccard_slot_device::pccard_slot_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock) :
+ 	device_t(mconfig, PCCARD_SLOT, tag, owner, clock),
+ 	device_single_card_slot_interface<device_pccard_interface>(mconfig, *this),
+@@ -59,6 +73,7 @@ void pccard_slot_device::device_config_complete()
+ 		m_dev->bvd1().set(*this, FUNC(pccard_slot_device::update_bvd1));
+ 		m_dev->bvd2().set(*this, FUNC(pccard_slot_device::update_bvd2));
+ 		m_dev->wp().set(*this, FUNC(pccard_slot_device::update_wp));
++		m_dev->ireq().set(*this, FUNC(pccard_slot_device::update_ireq));
+ 	}
+ }
+ 
+@@ -94,6 +109,20 @@ void pccard_slot_device::write_reg(offs_t offset, uint16_t data, uint16_t mem_ma
+ 		m_dev->write_reg(offset, data, mem_mask);
+ }
+ 
++uint16_t pccard_slot_device::read_io(offs_t offset, uint16_t mem_mask)
++{
++	if (m_dev)
++		return m_dev->read_io(offset, mem_mask);
++	else
++		return 0xffff;
++}
++
++void pccard_slot_device::write_io(offs_t offset, uint16_t data, uint16_t mem_mask)
++{
++	if (m_dev)
++		m_dev->write_io(offset, data, mem_mask);
++}
++
+ void pccard_slot_device::update_cd1(int state)
+ {
+ 	m_cd1_cb(state);
+@@ -119,4 +148,9 @@ void pccard_slot_device::update_wp(int state)
+ 	m_wp_cb(state);
+ }
+ 
++void pccard_slot_device::update_ireq(int state)
++{
++	m_ireq_cb(state);
++}
++
+ DEFINE_DEVICE_TYPE(PCCARD_SLOT, pccard_slot_device, "pccard", "PC Card Slot")
+diff --git a/src/devices/bus/pccard/pccard.h b/src/devices/bus/pccard/pccard.h
+index 3c302ab0..d7e17b53 100644
+--- a/src/devices/bus/pccard/pccard.h
++++ b/src/devices/bus/pccard/pccard.h
+@@ -17,6 +17,8 @@ public:
+ 	virtual uint16_t read_reg(offs_t offset, uint16_t mem_mask = ~0);
+ 	virtual void write_memory(offs_t offset, uint16_t data, uint16_t mem_mask = ~0);
+ 	virtual void write_reg(offs_t offset, uint16_t data, uint16_t mem_mask = ~0);
++	virtual uint16_t read_io(offs_t offset, uint16_t mem_mask = ~0);
++	virtual void write_io(offs_t offset, uint16_t data, uint16_t mem_mask = ~0);
+ 
+ 	// 16-bit byte swapped trampolines
+ 	uint16_t read_memory_swap(offs_t offset, uint16_t mem_mask = 0xffff) { return swapendian_int16(read_memory(offset, swapendian_int16(mem_mask))); }
+@@ -35,6 +37,7 @@ public:
+ 	auto bvd1() { return m_bvd1_cb.bind(); }
+ 	auto bvd2() { return m_bvd2_cb.bind(); }
+ 	auto wp() { return m_wp_cb.bind(); }
++	auto ireq() { return m_ireq_cb.bind(); }
+ 
+ protected:
+ 	device_pccard_interface(const machine_config &mconfig, device_t &device);
+@@ -76,6 +79,7 @@ protected:
+ 	devcb_write_line m_bvd1_cb;
+ 	devcb_write_line m_bvd2_cb;
+ 	devcb_write_line m_wp_cb;
++	devcb_write_line m_ireq_cb;
+ };
+ 
+ class pccard_slot_device :
+@@ -97,6 +101,8 @@ public:
+ 	virtual uint16_t read_reg(offs_t offset, uint16_t mem_mask = ~0) override;
+ 	virtual void write_memory(offs_t offset, uint16_t data, uint16_t mem_mask = ~0) override;
+ 	virtual void write_reg(offs_t offset, uint16_t data, uint16_t mem_mask = ~0) override;
++	virtual uint16_t read_io(offs_t offset, uint16_t mem_mask = ~0) override;
++	virtual void write_io(offs_t offset, uint16_t data, uint16_t mem_mask = ~0) override;
+ 
+ protected:
+ 	virtual void device_config_complete() override;
+@@ -107,6 +113,7 @@ protected:
+ 	void update_bvd1(int state);
+ 	void update_bvd2(int state);
+ 	void update_wp(int state);
++	void update_ireq(int state);
+ 
+ 	device_pccard_interface *m_dev;
+ };
+-- 
+2.43.0
+

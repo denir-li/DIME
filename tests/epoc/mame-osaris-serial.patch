@@ -1,0 +1,106 @@
+SPDX-License-Identifier: BSD-3-Clause
+Modifications to MAME source files; each hunk follows the license of the file it changes.
+
+diff --git a/src/mame/psion/osaris.cpp b/src/mame/psion/osaris.cpp
+--- a/src/mame/psion/osaris.cpp	2026-12-17 18:26:04.004726787 +0800
++++ b/src/mame/psion/osaris.cpp	2026-12-17 18:26:04.011261110 +0800
+@@ -13,6 +13,7 @@
+ #include "emu.h"
+ 
+ #include "bus/pccard/ataflash.h"
++#include "imagedev/bitbngr.h"
+ #include "cpu/arm7/arm7.h"
+ #include "machine/adc1213x.h"
+ #include "machine/clps6700.h"
+@@ -41,6 +42,7 @@
+ 		, m_clps6700(*this, "clps6700")
+ 		, m_pccard(*this, "pccard")
+ 		, m_ram(*this, "ram")
++		, m_serial(*this, "serial")
+ 		, m_nvram(*this, "nvram")
+ 		, m_eeprom(*this, "eeprom")
+ 		, m_screen(*this, "screen")
+@@ -68,6 +70,9 @@
+ 
+ 	void osaris_map(address_map &map) ATTR_COLD;
+ 
++	// 序列埠輪詢，同 5mx / Series 5 / serial polling, same as the 5mx and Series 5
++	TIMER_CALLBACK_MEMBER(serial_poll);
++
+ 	uint8_t keyb_r();
+ 	uint8_t keym_r();
+ 	uint16_t adc12138_r(offs_t offset);
+@@ -77,6 +82,12 @@
+ 	required_device<clps6700_device> m_clps6700;
+ 	required_device<pccard_slot_device> m_pccard;
+ 	required_device<ram_device> m_ram;
++	optional_device<bitbanger_device> m_serial;   // 序列埠（位元組層級，-bitb socket.host:port）
++	emu_timer *m_serial_poll = nullptr;
++	int m_serial_idle = 0;
++	int m_serial_lines_tick = 0;
++	int m_serial_lines_last = -1;
++	int m_serial_cps = 11520;
+ 	required_device<nvram_device> m_nvram;
+ 	required_device<eeprom_serial_93cxx_device> m_eeprom;
+ 	required_device<screen_device> m_screen;
+@@ -132,6 +143,49 @@
+ 	m_nvram->set_base(m_ram->pointer(), m_ram->size());
+ 
+ 	save_item(NAME(m_kbd_scan));
++
++	// 序列埠輪詢：WIND_SERIAL_CPS 每秒字元數、WIND_SERIAL_LINES 線路狀態檔（同 5mx）
++	// serial polling: WIND_SERIAL_CPS chars/s, WIND_SERIAL_LINES line-state file (same as the 5mx)
++	m_serial_poll = timer_alloc(FUNC(osaris_state::serial_poll), this);
++	{
++		const char *cps = std::getenv("WIND_SERIAL_CPS");
++		m_serial_cps = int(cps ? std::max(10L, std::strtol(cps, nullptr, 0)) : 11520L);
++		const attotime t = attotime::from_hz(u32(m_serial_cps));
++		m_serial_poll->adjust(t, 0, t);
++	}
++}
++
++TIMER_CALLBACK_MEMBER(osaris_state::serial_poll)
++{
++	if (!m_serial)
++		return;
++	const int n = m_soc->uart_enabled(1) && !m_soc->uart_enabled(0) ? 1 : 0;
++	uint8_t b;
++	if (m_soc->uart_rx_room(n) && m_serial->input(&b, 1))
++	{
++		m_soc->uart_rx(n, b);
++		m_serial_idle = 0;
++	}
++	else if (++m_serial_idle == 4)   // 約 4 個字元時間沒資料 = 接收逾時 / ~4 idle character times = receive timeout
++		m_soc->uart_rx_idle(n);
++
++	if (++m_serial_lines_tick >= m_serial_cps / 10)
++	{
++		m_serial_lines_tick = 0;
++		if (const char *path = std::getenv("WIND_SERIAL_LINES"))
++		{
++			if (FILE *f = std::fopen(path, "r"))
++			{
++				const int c = std::fgetc(f);
++				std::fclose(f);
++				if (c != m_serial_lines_last)
++				{
++					m_serial_lines_last = c;
++					m_soc->uart_set_lines((c == '1') ? 0x07 : 0x00);   // 只有寫 1 才算接上 / only "1" means connected
++				}
++			}
++		}
++	}
+ }
+ 
+ void osaris_state::machine_reset()
+@@ -399,6 +453,10 @@
+ 	m_maincpu->set_addrmap(AS_PROGRAM, &osaris_state::osaris_map);
+ 
+ 	CLPS7111(config, m_soc, 3.6864_MHz_XTAL, m_maincpu);
++	// 序列埠：兩個 UART 傳出的位元組都送到 bitbanger / serial port: both UARTs transmit to the bitbanger
++	BITBANGER(config, m_serial, 0);
++	m_soc->uart_tx<0>().set([this] (uint8_t data) { m_serial->output(data); });
++	m_soc->uart_tx<1>().set([this] (uint8_t data) { m_serial->output(data); });
+ 	m_soc->lcd_dma_cb().set(m_ram, FUNC(ram_device::read));
+ 	m_soc->porta_r().set(FUNC(osaris_state::keyb_r)).mask(0x7f);
+ 	m_soc->porta_r().append(m_eeprom, FUNC(eeprom_serial_93cxx_device::do_read)).lshift(7);

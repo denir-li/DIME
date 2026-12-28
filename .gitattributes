@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.patch -text
+*.bin binary
+*.bmp binary
+*.png binary
+third_party/OFL-BoutiqueBitmap9x9.txt -text

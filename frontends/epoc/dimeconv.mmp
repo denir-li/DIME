@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0 OR BSD-2-Clause-Patent
+// DIMECONV.EXE：漢字轉碼 / text conversion
+TARGET          dimeconv.exe
+TARGETTYPE      exe
+UID             0 0
+PROJECT         dime
+SUBPROJECT      frontends/epoc
+SOURCE          DimeConv.cpp
+SUBPROJECT      core/src
+SOURCE          dime_conv.c
+USERINCLUDE     ../../core/include
+SYSTEMINCLUDE   \epoc32\include
+EPOCHEAPSIZE    0x1000 0x200000
+LIBRARY         euser.lib efsrv.lib

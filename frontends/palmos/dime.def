@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR BSD-2-Clause-Patent
+// build-prc／multigen 的專案定義：核心在第二個 code 資源 / project definition
+application { "dime" DIME stack=6144 }
+multiple code { "dimecore" "dimeconv" }

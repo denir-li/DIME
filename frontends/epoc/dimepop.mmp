@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0 OR BSD-2-Clause-Patent
+// DIMEPOP.EXE：彈出式輸入法（ER3／ER4／ER5）/ pop-up input method
+TARGET          dimepop.exe
+TARGETTYPE      exe
+UID             0 0
+PROJECT         dime
+SUBPROJECT      frontends/epoc
+SOURCE          DimePop.cpp epglue.c
+SUBPROJECT      core/src
+SOURCE          dime.c dime_phrase.c dime_table.c dime_util.c
+SUBPROJECT      frontends/dos
+SOURCE          doskey.c
+SUBPROJECT      frontends/uefi
+SOURCE          efikey.c
+USERINCLUDE     . ../../core/include ../../core/src ../dos ../uefi
+SYSTEMINCLUDE   \epoc32\include
+LIBRARY         euser.lib efsrv.lib estor.lib ws32.lib gdi.lib bafl.lib etext.lib

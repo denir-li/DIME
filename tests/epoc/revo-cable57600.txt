@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0 OR BSD-2-Clause-Patent
+wait 2500
+chord Ctrl+l  L  ;
+wait 200
+chord Tab  Caps
+wait 100
+chord c  C
+wait 60
+chord Enter
+wait 100
+chord ↓
+wait 60
+chord Tab  Caps
+wait 100
+chord 5  %  <
+wait 60
+snap
+chord Enter
+wait 100
+snap
+chord Enter
+wait 200
+wait 6000000
+quit

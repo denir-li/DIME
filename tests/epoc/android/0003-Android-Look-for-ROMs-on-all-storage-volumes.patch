@@ -1,0 +1,107 @@
+From e66dbcf9b441d451ef54832bb1cb1beb80659fef Mon Sep 17 00:00:00 2001
+From: Denir Li <denir-li@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 13:15:23 +0800
+Subject: [PATCH 3/3] Android: Look for ROMs on all storage volumes.
+
+Assisted-by: Claude Opus 5.6 (claude-opus-5-6)
+---
+ .../src/main/java/org/mamedev/mame/MAME.java  | 20 +++++++++++++++++++
+ src/frontend/mame/ui/selmenu.cpp              |  9 ++++++++-
+ src/osd/sdl3/sdlopts.cpp                      | 17 ++++++++++++++++
+ 3 files changed, 45 insertions(+), 1 deletion(-)
+
+diff --git a/android-project/app/src/main/java/org/mamedev/mame/MAME.java b/android-project/app/src/main/java/org/mamedev/mame/MAME.java
+index 028dd20e..0c833834 100644
+--- a/android-project/app/src/main/java/org/mamedev/mame/MAME.java
++++ b/android-project/app/src/main/java/org/mamedev/mame/MAME.java
+@@ -19,11 +19,31 @@ public class MAME extends SDLActivity {
+     // Setup
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
++		setExternalPaths();
+ 		super.onCreate(savedInstanceState);
+ 		copyAssetAll("bgfx");
+ 		copyAssetAll("language");
+     }
+ 
++	// pass the application folder on every storage volume (e.g. a memory card) to the native code
++	private void setExternalPaths() {
++		StringBuilder paths = new StringBuilder();
++		for (File dir : getExternalFilesDirs(null)) {
++			if (dir == null)
++				continue;
++			new File(dir, "roms").mkdirs();
++			if (paths.length() > 0)
++				paths.append(';');
++			paths.append(dir.getAbsolutePath());
++		}
++		try {
++			android.system.Os.setenv("MAME_EXTERNAL_PATHS", paths.toString(), true);
++		}
++		catch (android.system.ErrnoException e) {
++			e.printStackTrace();
++		}
++	}
++
+ 	public void copyAssetAll(String srcPath) {
+ 		AssetManager assetMgr = this.getAssets();
+ 		String assets[] = null;
+diff --git a/src/frontend/mame/ui/selmenu.cpp b/src/frontend/mame/ui/selmenu.cpp
+index 7c11aab0..f8edb0c9 100644
+--- a/src/frontend/mame/ui/selmenu.cpp
++++ b/src/frontend/mame/ui/selmenu.cpp
+@@ -3881,7 +3881,14 @@ static void describe_media_path(std::ostream &str, std::string_view mediapath)
+ {
+ 	std::error_code err;
+ 	auto const cwd = std::filesystem::current_path(err);
+-	util::stream_format(str, "\n\nFolder: %s\nrompath: %s\n", err ? err.message() : cwd.string(), mediapath);
++	util::stream_format(str, "\n\nFolder: %s\n", err ? err.message() : cwd.string());
++	str << "Contents:";
++	int entries = 0;
++	for (std::filesystem::directory_iterator it(".", err), end; !err && (end != it) && (entries < 16); it.increment(err), ++entries)
++		str << ' ' << it->path().filename().string();
++	if (err)
++		str << ' ' << err.message();
++	str << '\n';
+ 
+ 	path_iterator paths(mediapath);
+ 	std::string path;
+diff --git a/src/osd/sdl3/sdlopts.cpp b/src/osd/sdl3/sdlopts.cpp
+index 9ef5ffc8..51a2c473 100644
+--- a/src/osd/sdl3/sdlopts.cpp
++++ b/src/osd/sdl3/sdlopts.cpp
+@@ -11,7 +11,9 @@
+ 
+ #include <SDL3/SDL.h>
+ 
++#include <cstdlib>
+ #include <string>
++#include <string_view>
+ 
+ #if defined(SDLMAME_ANDROID)
+ #include "unistd.h"
+@@ -102,6 +104,21 @@ void set_platform_defaults(emu_options &opts)
+ #if defined(SDLMAME_ANDROID)
+ 	// the touchscreen is presented as a lightgun
+ 	opts.set_default_value(OPTION_LIGHTGUN_DEVICE, "lightgun");
++
++	// look for ROMs in the application folder on all storage volumes
++	char const *const external = std::getenv("MAME_EXTERNAL_PATHS");
++	if (external)
++	{
++		std::string rompath("roms");
++		std::string_view paths(external);
++		while (!paths.empty())
++		{
++			auto const end = paths.find(';');
++			rompath.append(";").append(paths.substr(0, end)).append("/roms");
++			paths.remove_prefix((std::string_view::npos == end) ? paths.length() : (end + 1));
++		}
++		opts.set_default_value(OPTION_MEDIAPATH, std::move(rompath));
++	}
+ #endif
+ }
+ 
+-- 
+2.43.0
+

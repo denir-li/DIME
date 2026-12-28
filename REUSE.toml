@@ -1,0 +1,106 @@
+version = 1
+SPDX-PackageName = "DIME"
+SPDX-PackageDownloadLocation = "https://github.com/denir-li/dime"
+
+# 沒有另外標示的檔案 / anything without its own notice
+[[annotations]]
+path = "**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Denir Li"
+
+[[annotations]]
+path = [
+  "LICENSE", "NOTICE", "REUSE.toml", ".gitignore", ".gitattributes",
+  "tools/extra.txt", "frontends/libpayload/lp.config", "frontends/grub/Makefile.core.def",
+  "frontends/palmos/*.bmp", "tests/epoc/cf-cis.bin", "tests/**.png", "docs/images/*.png",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Denir Li"
+SPDX-License-Identifier = "Apache-2.0 OR BSD-2-Clause-Patent"
+
+[[annotations]]
+path = "DCO"
+precedence = "override"
+SPDX-FileCopyrightText = "2004, 2006 The Linux Foundation and its contributors"
+SPDX-License-Identifier = "LicenseRef-DCO"
+
+[[annotations]]
+path = ["core/src/dime_phrase.c", "third_party/MIT-McBopomofo.txt"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2011-2026 Mengjuei Hsieh et al."
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["frontends/palmos/bpmfkeys_glyph.h", "third_party/OFL-BoutiqueBitmap9x9.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = [
+  "2020-2022 Cen-cyun Liu / Luke Liu, fancy type foundry",
+  "2002-2004 COZ",
+]
+SPDX-License-Identifier = "OFL-1.1"
+
+# 隨附資料 / bundled data
+[[annotations]]
+path = "data/README.md"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Denir Li"
+SPDX-License-Identifier = "Apache-2.0 OR BSD-2-Clause-Patent"
+
+[[annotations]]
+path = ["data/hanja.txt", "data/hannom.txt", "data/hannom.cin", "third_party/LICENSE-Unicode.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "1991-2026 Unicode, Inc."
+SPDX-License-Identifier = "Unicode-3.0"
+
+[[annotations]]
+path = ["data/pinyin-sc.cin", "third_party/MIT-pypinyin.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "2016 mozillazg"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["data/mozc-classes.txt", "tests/golden/mozc.txt", "third_party/LICENSE-Mozc.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "2010-2018 Google Inc., Nara Institute of Science and Technology and others"
+SPDX-License-Identifier = "LicenseRef-Mozc"
+
+[[annotations]]
+path = ["tests/golden/phrase.txt", "tests/golden/words.txt", "tests/golden/cangjie.txt", "tests/golden/wubi.txt", "tests/golden/pinyin.txt",
+        "tests/golden/kana.txt", "tests/golden/hangul.txt", "tests/golden/hannom.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Denir Li"
+SPDX-License-Identifier = "Apache-2.0 OR BSD-2-Clause-Patent"
+
+[[annotations]]
+path = "tests/golden/skk.txt"
+precedence = "override"
+SPDX-FileCopyrightText = "SKK Development Team"
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+# MAME 的修改，授權跟被修改的檔案相同 / MAME changes, under the licence of the files they modify
+[[annotations]]
+path = ["tests/epoc/mame-*.patch", "tests/epoc/mame-upstream/**.patch", "tests/epoc/android/*.patch"]
+precedence = "override"
+SPDX-FileCopyrightText = "MAME contributors, and 2026 Denir Li"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = [
+  "tests/epoc/mame-osaris-cf.patch",
+  "tests/epoc/mame-upstream/1-compactflash/0001-bus-pccard-Added-I-O-space-and-card-interrupts.patch",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "MAME contributors, and 2026 Denir Li"
+SPDX-License-Identifier = "GPL-2.0-or-later AND BSD-3-Clause"
+
+[[annotations]]
+path = "frontends/grub/patches/*.patch"
+precedence = "override"
+SPDX-FileCopyrightText = "Free Software Foundation, Inc., and 2026 Denir Li"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+[[annotations]]
+path = "frontends/libpayload/patches/*.patch"
+precedence = "override"
+SPDX-FileCopyrightText = "coreboot contributors, and 2026 Denir Li"
+SPDX-License-Identifier = "BSD-3-Clause"

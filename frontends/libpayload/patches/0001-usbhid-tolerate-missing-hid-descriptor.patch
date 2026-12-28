@@ -1,0 +1,39 @@
+From: DIME (Denir Input Method Editor)
+Subject: libpayload/usbhid: Do not give up when the HID descriptor is unavailable
+
+SPDX-License-Identifier: BSD-3-Clause
+（libpayload 的修改，授權跟原檔相同 / modifies libpayload, under the file's own licence）
+
+The HID descriptor is only read for the country code. QEMU's usb-kbd stalls the
+request and the keyboard was dropped. Fall back to the default layout instead.
+Optional: only needed for USB keyboards that do not answer the request.
+
+HID 描述元只用來查國別碼。QEMU 的 usb-kbd 不回應這個請求，整把鍵盤就被放棄；
+改成退回預設配置。選用：只有不回應這個請求的 USB 鍵盤（例如 QEMU 的）才需要。
+---
+diff --git a/payloads/libpayload/drivers/usb/usbhid.c b/payloads/libpayload/drivers/usb/usbhid.c
+index 12177ef2..3d18ed94 100644
+--- a/payloads/libpayload/drivers/usb/usbhid.c
++++ b/payloads/libpayload/drivers/usb/usbhid.c
+@@ -450,13 +450,17 @@ usb_hid_init(usbdev_t *dev)
+ 			usb_hid_set_idle(dev, interface, KEYBOARD_REPEAT_MS);
+ 			usb_debug("  activating...\n");
+ 
+-			hid_descriptor_t *desc = malloc(sizeof(hid_descriptor_t));
+-			if (!desc || get_descriptor(dev, gen_bmRequestType(
++			hid_descriptor_t *desc = xzalloc(sizeof(hid_descriptor_t));
++			if (get_descriptor(dev, gen_bmRequestType(
+ 				device_to_host, standard_type, iface_recp),
+ 				0x21, 0, desc, sizeof(*desc)) != sizeof(*desc)) {
++				/*
++				 * Only the country code is needed. Some devices, like
++				 * QEMU's usb-kbd, stall this request, so go on with
++				 * the default layout.
++				 */
+ 				usb_debug("get_descriptor(HID) failed\n");
+-				usb_detach_device(dev->controller, dev->address);
+-				return;
++				memset(desc, 0, sizeof(*desc));
+ 			}
+ 			HID_INST(dev)->descriptor = desc;
+ 			countrycode = desc->bCountryCode;

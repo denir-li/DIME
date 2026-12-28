@@ -1,0 +1,87 @@
+From b73b9712dd3efeff15c9b840fb1d980851f16ddf Mon Sep 17 00:00:00 2001
+From: Denir Li <denir-li@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 10:38:40 +0800
+Subject: [PATCH 4/6] bus/rs232/null_modem.cpp: Made the control line outputs
+ configurable.
+
+* DCD, DSR and CTS remain asserted by default.
+
+Assisted-by: Claude Opus 5.6 (claude-opus-5-6)
+---
+ src/devices/bus/rs232/null_modem.cpp | 20 ++++++++++++++++----
+ src/devices/bus/rs232/null_modem.h   |  2 ++
+ 2 files changed, 18 insertions(+), 4 deletions(-)
+
+diff --git a/src/devices/bus/rs232/null_modem.cpp b/src/devices/bus/rs232/null_modem.cpp
+index 1dc2927a..50581440 100644
+--- a/src/devices/bus/rs232/null_modem.cpp
++++ b/src/devices/bus/rs232/null_modem.cpp
+@@ -14,6 +14,7 @@ null_modem_device::null_modem_device(const machine_config &mconfig, const char *
+ 	m_rs232_parity(*this, "RS232_PARITY"),
+ 	m_rs232_stopbits(*this, "RS232_STOPBITS"),
+ 	m_flow(*this, "FLOW_CONTROL"),
++	m_control(*this, "CONTROL_LINES"),
+ 	m_input_count(0),
+ 	m_input_index(0),
+ 	m_timer_poll(nullptr),
+@@ -56,6 +57,11 @@ static INPUT_PORTS_START(null_modem)
+ 	PORT_CONFSETTING(   0xa0, "160 ms")
+ 	PORT_CONFSETTING(   0xc0, "320 ms")
+ 	PORT_CONFSETTING(   0xe0, "640 ms")
++
++	PORT_START("CONTROL_LINES")
++	PORT_CONFNAME(0x01, 0x00, "DCD/DSR/CTS") PORT_WRITE_LINE_DEVICE_MEMBER(DEVICE_SELF, FUNC(null_modem_device::update_control))
++	PORT_CONFSETTING(   0x00, "Asserted")
++	PORT_CONFSETTING(   0x01, "Not Asserted")
+ INPUT_PORTS_END
+ 
+ ioport_constructor null_modem_device::device_input_ports() const
+@@ -85,15 +91,21 @@ void null_modem_device::update_serial(int state)
+ 
+ 	output_rxd(1);
+ 
+-	// TODO: make this configurable
+-	output_dcd(0);
+-	output_dsr(0);
+-	output_cts(0);
++	update_control(0);
+ 
+ 	m_xoff = 0;
+ 	m_cr = false;
+ }
+ 
++void null_modem_device::update_control(int state)
++{
++	int const lines = BIT(m_control->read(), 0);
++
++	output_dcd(lines);
++	output_dsr(lines);
++	output_cts(lines);
++}
++
+ void null_modem_device::device_reset()
+ {
+ 	update_serial(0);
+diff --git a/src/devices/bus/rs232/null_modem.h b/src/devices/bus/rs232/null_modem.h
+index 7aca3747..6381fe6c 100644
+--- a/src/devices/bus/rs232/null_modem.h
++++ b/src/devices/bus/rs232/null_modem.h
+@@ -21,6 +21,7 @@ public:
+ 	virtual void input_dtr(int state) override { m_dtr = state; }
+ 
+ 	void update_serial(int state);
++	void update_control(int state);
+ 
+ protected:
+ 	virtual ioport_constructor device_input_ports() const override ATTR_COLD;
+@@ -44,6 +45,7 @@ private:
+ 	required_ioport m_rs232_parity;
+ 	required_ioport m_rs232_stopbits;
+ 	required_ioport m_flow;
++	required_ioport m_control;
+ 
+ 	uint8_t m_input_buffer[1000];
+ 	uint32_t m_input_count;
+-- 
+2.43.0
+

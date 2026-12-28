@@ -1,0 +1,98 @@
+From 780517d5a9295da4b284ad3fae7ce73a3480609e Mon Sep 17 00:00:00 2001
+From: Denir Li <denir-li@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 12:57:39 +0800
+Subject: [PATCH 2/3] ui/selmenu.cpp: On Android, show what is visible in
+ rompath when a system can't be started.
+
+Assisted-by: Claude Opus 5.6 (claude-opus-5-6)
+---
+ src/frontend/mame/ui/selmenu.cpp | 58 ++++++++++++++++++++++++++++++++
+ 1 file changed, 58 insertions(+)
+
+diff --git a/src/frontend/mame/ui/selmenu.cpp b/src/frontend/mame/ui/selmenu.cpp
+index 9c71f16e..7c11aab0 100644
+--- a/src/frontend/mame/ui/selmenu.cpp
++++ b/src/frontend/mame/ui/selmenu.cpp
+@@ -38,7 +38,10 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <cerrno>
++#include <cstdio>
+ #include <cstring>
++#include <filesystem>
+ 
+ 
+ // these hold static bitmap images
+@@ -3871,6 +3874,58 @@ void menu_select_launch::set_right_image(std::string_view value)
+ }
+ 
+ 
++#if defined(__ANDROID__)
++
++// Android gives no easy way to see why files can't be read, so show what's visible to the application
++static void describe_media_path(std::ostream &str, std::string_view mediapath)
++{
++	std::error_code err;
++	auto const cwd = std::filesystem::current_path(err);
++	util::stream_format(str, "\n\nFolder: %s\nrompath: %s\n", err ? err.message() : cwd.string(), mediapath);
++
++	path_iterator paths(mediapath);
++	std::string path;
++	while (paths.next(path))
++	{
++		std::filesystem::directory_iterator dir(path, err);
++		if (err)
++		{
++			util::stream_format(str, "%s: %s\n", path, err.message());
++			continue;
++		}
++		int count = 0;
++		for (std::filesystem::directory_iterator const end; !err && (end != dir) && (count < 6); dir.increment(err), ++count)
++		{
++			std::error_code suberr;
++			std::filesystem::directory_iterator sub(dir->path(), suberr);
++			if (suberr)
++			{
++				util::stream_format(str, "%s: %s\n", dir->path().string(), suberr.message());
++				continue;
++			}
++			int files = 0;
++			for (std::filesystem::directory_iterator const end; !suberr && (end != sub) && (files < 3); sub.increment(suberr), ++files)
++			{
++				errno = 0;
++				std::FILE *const f = std::fopen(sub->path().c_str(), "rb");
++				int const openerr = errno;
++				std::error_code sizeerr;
++				auto const size = std::filesystem::file_size(sub->path(), sizeerr);
++				util::stream_format(str, "%s: %s, %d bytes\n", sub->path().string(), f ? "OK" : std::strerror(openerr), sizeerr ? -1 : s64(size));
++				if (f)
++					std::fclose(f);
++			}
++			if (!files)
++				util::stream_format(str, "%s: empty\n", dir->path().string());
++		}
++		if (!count)
++			util::stream_format(str, "%s: empty\n", path);
++	}
++}
++
++#endif // defined(__ANDROID__)
++
++
+ std::string menu_select_launch::make_system_audit_fail_text(media_auditor const &auditor, media_auditor::summary summary)
+ {
+ 	std::ostringstream str;
+@@ -3886,6 +3941,9 @@ std::string menu_select_launch::make_system_audit_fail_text(media_auditor const
+ 	else
+ 		str << _("Required ROM/disk images for the selected system are missing or incorrect.\n\n");
+ 	make_audit_fail_text(str, auditor, summary);
++#if defined(__ANDROID__)
++	describe_media_path(str, mame_machine_manager::instance()->options().media_path());
++#endif
+ 	return std::move(str).str();
+ }
+ 
+-- 
+2.43.0
+

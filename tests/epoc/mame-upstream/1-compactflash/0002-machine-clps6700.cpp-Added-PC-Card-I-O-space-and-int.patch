@@ -1,0 +1,143 @@
+From e4f053a774410eafe9c7011fa5afe7e7a7ab9bc8 Mon Sep 17 00:00:00 2001
+From: Denir Li <denir-li@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 09:59:25 +0800
+Subject: [PATCH 2/3] machine/clps6700.cpp: Added PC Card I/O space and
+ interrupts.
+
+* psion/osaris.cpp: Hooked up the CL-PS6700 interrupt, CompactFlash cards now work.
+
+Assisted-by: Claude Opus 5.6 (claude-opus-5-6)
+---
+ src/devices/machine/clps6700.cpp | 25 +++++++++++++++++++++++++
+ src/devices/machine/clps6700.h   |  3 +++
+ src/mame/psion/osaris.cpp        |  4 ++--
+ 3 files changed, 30 insertions(+), 2 deletions(-)
+
+diff --git a/src/devices/machine/clps6700.cpp b/src/devices/machine/clps6700.cpp
+index c1605834..03c3d89e 100644
+--- a/src/devices/machine/clps6700.cpp
++++ b/src/devices/machine/clps6700.cpp
+@@ -23,6 +23,7 @@ clps6700_device::clps6700_device(const machine_config &mconfig, const char *tag,
+ 	: device_t(mconfig, CLPS6700, tag, owner, clock)
+ 	, m_pccard(*this, finder_base::DUMMY_TAG)
+ 	, m_pirq_handler(*this)
++	, m_ireq(0)
+ {
+ }
+ 
+@@ -30,6 +31,7 @@ clps6700_device::clps6700_device(const machine_config &mconfig, const char *tag,
+ void clps6700_device::map(address_map &map)
+ {
+ 	map(0x0000000, 0x3ffffff).rw(m_pccard, FUNC(pccard_slot_device::read_reg), FUNC(pccard_slot_device::write_reg));
++	map(0x4000000, 0x7ffffff).rw(m_pccard, FUNC(pccard_slot_device::read_io), FUNC(pccard_slot_device::write_io));
+ 	map(0x8000000, 0xbffffff).rw(m_pccard, FUNC(pccard_slot_device::read_memory), FUNC(pccard_slot_device::write_memory));
+ 	map(0xc000000, 0xfffffff).rw(FUNC(clps6700_device::register_r), FUNC(clps6700_device::register_w));
+ }
+@@ -51,6 +53,7 @@ void clps6700_device::device_start()
+ 	save_item(NAME(m_intf_timing_1b));
+ 	save_item(NAME(m_dma_control));
+ 	save_item(NAME(m_device_info));
++	save_item(NAME(m_ireq));
+ }
+ 
+ void clps6700_device::device_reset()
+@@ -80,6 +83,26 @@ void clps6700_device::set_input_level(int bit, int state)
+ 		m_int_input &= ~(1 << bit);
+ }
+ 
++void clps6700_device::write_pcm_ireq(int state)
++{
++	// RDY/-BSY becomes IREQ# when a card is configured for I/O
++	set_input_level(PCM_RDY, !state);
++	m_ireq = state ? 1 : 0;
++
++	update_interrupts();
++}
++
++void clps6700_device::update_interrupts()
++{
++	// IREQ# is level triggered
++	if (m_ireq)
++		m_int_status |= 1 << PCM_RDY;
++
++	const int state = (m_int_status & m_int_mask) ? ASSERT_LINE : CLEAR_LINE;
++	LOGMASKED(LOG_PCCARD, "PIRQ %d, status %04x mask %04x\n", state, m_int_status, m_int_mask);
++	m_pirq_handler(state);
++}
++
+ 
+ uint32_t clps6700_device::register_r(offs_t offset)
+ {
+@@ -162,10 +185,12 @@ void clps6700_device::register_w(offs_t offset, uint32_t data)
+ 	case 0x0400:
+ 		LOGMASKED(LOG_REG, "%s: write PC Card Interrupt Mask, %04x = %04x\n", machine().describe_context(), offset, data);
+ 		m_int_mask = data;
++		update_interrupts();
+ 		break;
+ 	case 0x0800:
+ 		LOGMASKED(LOG_REG, "%s: write PC Card Interrupt Clear, %04x = %04x\n", machine().describe_context(), offset, data);
+ 		m_int_status &= ~data;
++		update_interrupts();
+ 		break;
+ 	case 0x0c00:
+ 		LOGMASKED(LOG_REG, "%s: write PC Card Interrupt Output Select, %04x = %04x\n", machine().describe_context(), offset, data);
+diff --git a/src/devices/machine/clps6700.h b/src/devices/machine/clps6700.h
+index 4c6cbc8a..4cd3fc55 100644
+--- a/src/devices/machine/clps6700.h
++++ b/src/devices/machine/clps6700.h
+@@ -32,6 +32,7 @@ public:
+ 	void write_pcm_cd1(int state)  { set_input_level(PCM_CD1, state); }
+ 	void write_pcm_cd2(int state)  { set_input_level(PCM_CD2, state); }
+ 	void write_pcm_wp(int state)   { set_input_level(PCM_WP, state); }
++	void write_pcm_ireq(int state);
+ 
+ 	void map(address_map &map) ATTR_COLD;
+ 
+@@ -45,6 +46,7 @@ private:
+ 	void register_w(offs_t offset, uint32_t data);
+ 
+ 	void set_input_level(int bit, int state);
++	void update_interrupts();
+ 
+ 	required_device<pccard_slot_device> m_pccard;
+ 
+@@ -81,6 +83,7 @@ private:
+ 	uint16_t m_intf_timing_1b;
+ 	uint16_t m_dma_control;
+ 	uint16_t m_device_info;
++	uint8_t  m_ireq;
+ };
+ 
+ 
+diff --git a/src/mame/psion/osaris.cpp b/src/mame/psion/osaris.cpp
+index 5b6926ca..3220c401 100644
+--- a/src/mame/psion/osaris.cpp
++++ b/src/mame/psion/osaris.cpp
+@@ -6,7 +6,6 @@
+ 
+     TODO:
+     - UART support
+-    - Compact Flash (CLPS6700)
+ 
+ ****************************************************************************/
+ 
+@@ -438,7 +437,7 @@ void osaris_state::osaris(machine_config &config)
+ 	ADC12138(config, "adc");
+ 
+ 	CLPS6700(config, m_clps6700).set_pccard(m_pccard);
+-	//m_clps6700->pirq_handler().set(m_soc, FUNC(clps7111_device::eint2_w));
++	m_clps6700->pirq_handler().set(m_soc, FUNC(clps7111_device::extfiq_w));
+ 
+ 	PCCARD_SLOT(config, m_pccard, pcmcia_devices, "cf");
+ 	m_pccard->cd1().set(m_clps6700, FUNC(clps6700_device::write_pcm_cd1));
+@@ -446,6 +445,7 @@ void osaris_state::osaris(machine_config &config)
+ 	m_pccard->bvd1().set(m_clps6700, FUNC(clps6700_device::write_pcm_bvd1));
+ 	m_pccard->bvd2().set(m_clps6700, FUNC(clps6700_device::write_pcm_bvd2));
+ 	m_pccard->wp().set(m_clps6700, FUNC(clps6700_device::write_pcm_wp));
++	m_pccard->ireq().set(m_clps6700, FUNC(clps6700_device::write_pcm_ireq));
+ }
+ 
+ 
+-- 
+2.43.0
+

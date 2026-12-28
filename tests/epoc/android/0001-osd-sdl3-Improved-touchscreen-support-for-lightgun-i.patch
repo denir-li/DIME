@@ -1,0 +1,233 @@
+From 613b14be5a3c69c44070db5fa69ccfd8d0151558 Mon Sep 17 00:00:00 2001
+From: Denir Li <denir-li@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 12:42:48 +0800
+Subject: [PATCH 1/3] osd/sdl3: Improved touchscreen support for lightgun
+ inputs.
+
+* Convert lightgun positions to the emulated screen, allowing for borders and artwork.
+* Android: Use the lightgun by default for systems with a lightgun or digitiser, and don't use relative mouse mode as it stops touch motion.
+
+Assisted-by: Claude Opus 5.6 (claude-opus-5-6)
+---
+ src/osd/modules/input/input_sdl3.cpp | 26 +++++++++++++++++++++-----
+ src/osd/sdl3/osdsdl.cpp              |  7 +++++++
+ src/osd/sdl3/osdsdl.h                |  1 +
+ src/osd/sdl3/sdlopts.cpp             | 10 ++++++++++
+ src/osd/sdl3/window.cpp              | 27 +++++++++++++++++++++++++++
+ src/osd/sdl3/window.h                |  1 +
+ 6 files changed, 67 insertions(+), 5 deletions(-)
+
+diff --git a/src/osd/modules/input/input_sdl3.cpp b/src/osd/modules/input/input_sdl3.cpp
+index d36f8d9d..2fe32ec7 100644
+--- a/src/osd/modules/input/input_sdl3.cpp
++++ b/src/osd/modules/input/input_sdl3.cpp
+@@ -805,11 +805,13 @@ private:
+ class sdl_lightgun_device : public sdl_mouse_device_base
+ {
+ public:
+-	sdl_lightgun_device(std::string &&name, std::string &&id, input_module &module) :
++	sdl_lightgun_device(std::string &&name, std::string &&id, input_module &module, sdl_osd_interface &osd) :
+ 		sdl_mouse_device_base(std::move(name), std::move(id), module),
++		m_osd(osd),
+ 		m_x(0),
+ 		m_y(0),
+-		m_window(0)
++		m_window(0),
++		m_touch(false)
+ 	{
+ 	}
+ 
+@@ -818,7 +820,14 @@ public:
+ 		sdl_mouse_device_base::poll(relative_reset);
+ 
+ 		SDL_Window *const win(m_window ? SDL_GetWindowFromID(m_window) : nullptr);
+-		if (win)
++		float x, y;
++		if (win && m_osd.window_to_screen(m_window, m_x, m_y, x, y))
++		{
++			// position on the emulated screen, allowing for borders and artwork
++			m_mouse.lX = normalize_absolute_axis(x, 0.0, 1.0);
++			m_mouse.lY = normalize_absolute_axis(y, 0.0, 1.0);
++		}
++		else if (win)
+ 		{
+ 			int w, h;
+ 			SDL_GetWindowSize(win, &w, &h);
+@@ -837,6 +846,7 @@ public:
+ 		sdl_mouse_device_base::reset();
+ 		m_x = m_y = 0;
+ 		m_window = 0;
++		m_touch = false;
+ 	}
+ 
+ 	virtual void configure(input_device &device) override
+@@ -866,6 +876,7 @@ public:
+ 			m_x = event.motion.x;
+ 			m_y = event.motion.y;
+ 			m_window = event.motion.windowID;
++			m_touch = SDL_TOUCH_MOUSEID == event.motion.which;
+ 			break;
+ 
+ 		case SDL_EVENT_MOUSE_BUTTON_DOWN:
+@@ -873,6 +884,7 @@ public:
+ 			m_x = event.button.x;
+ 			m_y = event.button.y;
+ 			m_window = event.button.windowID;
++			m_touch = SDL_TOUCH_MOUSEID == event.button.which;
+ 			break;
+ 
+ 		case SDL_EVENT_MOUSE_BUTTON_UP:
+@@ -894,15 +906,18 @@ public:
+ 			break;
+ 
+ 		case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+-			if (event.window.windowID == m_window)
++			// lifting a finger also leaves the window, stay at the last position in that case
++			if ((event.window.windowID == m_window) && !m_touch)
+ 				m_window = 0;
+ 			break;
+ 		}
+ 	}
+ 
+ private:
++	sdl_osd_interface &m_osd;
+ 	s32 m_x, m_y;
+ 	u32 m_window;
++	bool m_touch;
+ };
+ 
+ 
+@@ -2166,7 +2181,8 @@ public:
+ 			auto &devinfo = create_device<sdl_lightgun_device>(
+ 					DEVICE_CLASS_LIGHTGUN,
+ 					"System pointer gun 1",
+-					"System pointer gun 1");
++					"System pointer gun 1",
++					osd());
+ 			osd_printf_verbose("Lightgun: Registered %s\n", devinfo.name());
+ 		}
+ 		else
+diff --git a/src/osd/sdl3/osdsdl.cpp b/src/osd/sdl3/osdsdl.cpp
+index 527e2065..6e101f76 100644
+--- a/src/osd/sdl3/osdsdl.cpp
++++ b/src/osd/sdl3/osdsdl.cpp
+@@ -883,6 +883,13 @@ sdl_window_info *sdl_osd_interface::focus_window(T const &event) const
+ }
+ 
+ 
++bool sdl_osd_interface::window_to_screen(Uint32 id, int x, int y, float &xs, float &ys) const
++{
++	auto const window = window_from_id(id);
++	return window && window->xy_to_screen(x, y, xs, ys);
++}
++
++
+ unsigned sdl_osd_interface::map_pointer_device(SDL_TouchID device)
+ {
+ 	auto devpos(std::lower_bound(
+diff --git a/src/osd/sdl3/osdsdl.h b/src/osd/sdl3/osdsdl.h
+index 81bca316..57df9bc2 100644
+--- a/src/osd/sdl3/osdsdl.h
++++ b/src/osd/sdl3/osdsdl.h
+@@ -163,6 +163,7 @@ public:
+ 	void release_keys();
+ 	bool should_hide_mouse();
+ 	void process_events_buf();
++	bool window_to_screen(Uint32 id, int x, int y, float &xs, float &ys) const;
+ 
+ 	virtual sdl_options &options() override { return m_options; }
+ 
+diff --git a/src/osd/sdl3/sdlopts.cpp b/src/osd/sdl3/sdlopts.cpp
+index d1862657..9ef5ffc8 100644
+--- a/src/osd/sdl3/sdlopts.cpp
++++ b/src/osd/sdl3/sdlopts.cpp
+@@ -97,6 +97,14 @@ const options_entry f_sdl_option_entries[] =
+ 	{ nullptr }
+ };
+ 
++void set_platform_defaults(emu_options &opts)
++{
++#if defined(SDLMAME_ANDROID)
++	// the touchscreen is presented as a lightgun
++	opts.set_default_value(OPTION_LIGHTGUN_DEVICE, "lightgun");
++#endif
++}
++
+ } // anonymous namespace
+ 
+ 
+@@ -113,6 +121,7 @@ sdl_options::sdl_options() : osd_options()
+ 	add_entries(f_sdl_option_entries);
+ 	strreplace(ini_path, "APP_NAME", emulator_info::get_appname_lower());
+ 	set_default_value(SDLOPTION_INIPATH, std::move(ini_path));
++	set_platform_defaults(*this);
+ }
+ 
+ 
+@@ -124,4 +133,5 @@ void osd_setup_osd_specific_emu_options(emu_options &opts)
+ {
+ 	opts.add_entries(osd_options::s_option_entries);
+ 	opts.add_entries(f_sdl_option_entries);
++	set_platform_defaults(opts);
+ }
+diff --git a/src/osd/sdl3/window.cpp b/src/osd/sdl3/window.cpp
+index e2956759..5f04d55b 100644
+--- a/src/osd/sdl3/window.cpp
++++ b/src/osd/sdl3/window.cpp
+@@ -293,7 +293,10 @@ void sdl_window_info::update_cursor_state()
+ 		else
+ 		{
+ 			hide_pointer();
++#if !defined(SDLMAME_ANDROID)
++			// SDL drops touch motion while the window is in relative mouse mode
+ 			capture_pointer();
++#endif
+ 		}
+ 
+ 		SDL_SetCursor(nullptr); // Force an update in case the underlying driver has changed visibility
+@@ -312,6 +315,30 @@ int sdl_window_info::xy_to_render_target(int x, int y, int *xt, int *yt)
+ 	return renderer().xy_to_render_target(x, y, xt, yt);
+ }
+ 
++// convert window coordinates to a position on an emulated screen, where 0.0 to 1.0 covers the visible
++// area.  If the point isn't over a screen the result is relative to the first screen in the view.
++bool sdl_window_info::xy_to_screen(int x, int y, float &xs, float &ys)
++{
++	int xt, yt;
++	xy_to_render_target(x, y, &xt, &yt);
++
++	bool found = false;
++	for (screen_device &screen : screen_device_enumerator(machine().root_device()))
++	{
++		float xc, yc;
++		bool const hit = target()->map_point_container(xt, yt, screen.container(), xc, yc);
++		if (hit || (!found && ((-1.0f != xc) || (-1.0f != yc))))
++		{
++			xs = xc;
++			ys = yc;
++			found = true;
++		}
++		if (hit)
++			break;
++	}
++	return found;
++}
++
+ void sdl_window_info::mouse_entered(unsigned device)
+ {
+ 	m_mouse_inside = true;
+diff --git a/src/osd/sdl3/window.h b/src/osd/sdl3/window.h
+index 0854e445..dc115714 100644
+--- a/src/osd/sdl3/window.h
++++ b/src/osd/sdl3/window.h
+@@ -64,6 +64,7 @@ public:
+ 	void notify_changed();
+ 
+ 	int xy_to_render_target(int x, int y, int *xt, int *yt);
++	bool xy_to_screen(int x, int y, float &xs, float &ys);
+ 
+ 	void mouse_entered(unsigned device);
+ 	void mouse_left(unsigned device);
+-- 
+2.43.0
+

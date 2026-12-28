@@ -1,0 +1,15 @@
+DIME (Denir Input Method Editor)
+
+Copyright (c) 2026 Denir Li
+
+SPDX-License-Identifier: Apache-2.0 OR BSD-2-Clause-Patent
+
+You may use DIME under either of these licenses, at your option:
+本專案可任選下列其中一種授權使用：
+
+  * Apache License 2.0                        LICENSES/Apache-2.0.txt
+  * BSD 2-Clause "Simplified" with Patent     LICENSES/BSD-2-Clause-Patent.txt
+
+Each file states its license in an SPDX line.  A few files carry other
+licenses (third-party material and MAME test patches); see NOTICE.
+各檔案以 SPDX 標頭標示授權；少數第三方素材與 MAME 測試用 patch 另有授權，見 NOTICE。

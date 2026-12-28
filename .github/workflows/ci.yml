@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0 OR BSD-2-Clause-Patent
+# 主機測試與授權檢查 / host tests and licence check
+name: ci
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: make sources
+      - run: make tables
+      - run: make test test-tables test-bpmf test-mark test-haiku test-conv
+      - run: pipx run reuse lint

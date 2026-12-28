@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: Apache-2.0 OR BSD-2-Clause-Patent
+// dime 的 EPOC FEP（ER5 C++ SDK 的 makmake 專案檔）/ makmake project for the ER5 C++ SDK
+//   source start_epoc_sdk.sh && makmake dimefep marm && make -f dimefep.marm rel
+// Cone 載入 FEP 時要求 UID 10000079 / 10001189
+TARGET          dime.fep
+TARGETTYPE      dll
+TARGETPATH      \system\fep
+UID             0x10001189 0x00000000  // UID2 = KUidFepDll8（窄字元版 FEP），UID1 由 TARGETTYPE dll 決定
+// ER5 的 makmake 用 PROJECT（相對於 EPOCROOT）和 SUBPROJECT：build.sh 會把 core/ 連到
+// $EPOCROOT/dime / ER5 makmake needs the project under EPOCROOT (build.sh links it)
+PROJECT         dime
+SUBPROJECT      frontends/epoc
+SOURCE          DimeFep.cpp epglue.c
+SUBPROJECT      core/src
+SOURCE          dime.c dime_phrase.c dime_table.c dime_util.c
+SUBPROJECT      frontends/dos
+SOURCE          doskey.c
+SUBPROJECT      frontends/uefi
+SOURCE          efikey.c
+USERINCLUDE     . ../../core/include ../../core/src ../dos ../uefi
+SYSTEMINCLUDE   \epoc32\include
+LIBRARY         euser.lib efsrv.lib ws32.lib gdi.lib cone.lib fepbase.lib
+DEFFILE         dimefep.def

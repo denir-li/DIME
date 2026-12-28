@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: Apache-2.0 OR BSD-2-Clause-Patent
+// DimePad 的資源（PilRC）/ resources for PilRC.  英文介面：西文 Palm OS 顯示不了中文選單。
+#include "DimePadRsc.h"
+
+FORM ID MainForm AT (0 0 160 160)
+NOFRAME
+MENUID MainMenu
+BEGIN
+    TITLE "dime"
+END
+
+MENU ID MainMenu
+BEGIN
+    PULLDOWN "Edit"
+    BEGIN
+        MENUITEM "Copy All" ID MenuCopy "C"
+        MENUITEM "Paste" ID MenuPaste "V"
+        MENUITEM "Clear" ID MenuClear "X"
+        MENUITEM SEPARATOR
+        MENUITEM "Chinese/English" ID MenuToggle "T"
+        MENUITEM "Next Input Method" ID MenuNext "N"
+        MENUITEM SEPARATOR
+        MENUITEM "System Mode On/Off" ID MenuSysMode "S"
+        MENUITEM "Bopomofo Layout" ID MenuBpmfLayout "K"
+        MENUITEM "Right Mark (cycle)" ID MenuMark "M"
+        MENUITEM "Soft Keyboard On/Off" ID MenuSoftKb "B"
+    END
+    PULLDOWN "Phrase"
+    BEGIN
+        MENUITEM "Add 2-char Phrase" ID 1012 "2"
+        MENUITEM "Add 3-char Phrase" ID 1013 "3"
+        MENUITEM "Add 4-char Phrase" ID 1014 "4"
+        MENUITEM "Add 5-char Phrase" ID 1015 "5"
+    END
+    PULLDOWN "Convert"
+    BEGIN
+        MENUITEM "Simp -> Trad" ID 1016
+        MENUITEM "Trad -> Simp" ID 1017
+        MENUITEM "Trad -> Shinjitai" ID 1018
+        MENUITEM "Shinjitai -> Trad" ID 1019
+    END
+END
+
+// 系統模式：在任何程式的欄位點鍵盤鈕時出現 / shown when the keyboard is invoked over a field
+FORM ID KbdForm AT (0 0 160 160)
+MODAL
+MENUID MainMenu
+BEGIN
+    TITLE "dime"
+    BUTTON "Done" ID KbdDone AT (4 145 36 12)
+    BUTTON "ABC" ID KbdAbc AT (PREVRIGHT+6 PREVTOP 32 12)
+    BUTTON "Cancel" ID KbdCancel AT (PREVRIGHT+6 PREVTOP 40 12)
+END
+
+ALERT ID RomAlert
+ERROR
+BEGIN
+    TITLE "dime"
+    MESSAGE "dime requires Palm OS 3.5 or later."
+    BUTTONS "OK"
+END
+
+ALERT ID NoTableAlert
+ERROR
+BEGIN
+    TITLE "dime"
+    MESSAGE "No dime tables found. Install DIME PHRASE.PDB (or another input table) and DIME CP950.PDB."
+    BUTTONS "OK"
+END
+
+ALERT ID SysModeAlert
+INFORMATION
+BEGIN
+    TITLE "dime"
+    MESSAGE "System mode could not be turned on. Use the notepad and Copy All instead."
+    BUTTONS "OK"
+END
+
+ALERT ID BpmfLayoutAlert
+INFORMATION
+BEGIN
+    TITLE "dime"
+    MESSAGE "Bopomofo layout: ^1. Candidates are selected with the number keys."
+    BUTTONS "OK"
+END
+
+ALERT ID NoConvAlert
+ERROR
+BEGIN
+    TITLE "dime"
+    MESSAGE "Conversion table ^1 is not installed, or is damaged."
+    BUTTONS "OK"
+END
+
+ALERT ID ConvLostAlert
+INFORMATION
+BEGIN
+    TITLE "dime"
+    MESSAGE "Characters lost: ^1. Not in this code page, or no room in the notepad."
+    BUTTONS "OK"
+END
+
+ALERT ID SysModeOnAlert
+INFORMATION
+BEGIN
+    TITLE "dime"
+    MESSAGE "System mode is on. Tap the keyboard button over any text field to type with dime."
+    BUTTONS "OK"
+END
+
+ALERT ID SysModeOffAlert
+INFORMATION
+BEGIN
+    TITLE "dime"
+    MESSAGE "System mode is off. The keyboard button opens the Palm keyboard again."
+    BUTTONS "OK"
+END
+
+VERSION ID 1 "0.9"
+ICON "icon.bmp"
+SMALLICON "smallicon.bmp"
+APPLICATIONICONNAME ID 1000 "dime"

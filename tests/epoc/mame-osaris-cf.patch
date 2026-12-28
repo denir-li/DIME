@@ -1,0 +1,229 @@
+SPDX-License-Identifier: GPL-2.0-or-later AND BSD-3-Clause
+Modifications to MAME source files; each hunk follows the license of the file it changes.
+
+diff --git a/src/devices/bus/pccard/ataflash.h b/src/devices/bus/pccard/ataflash.h
+index ac85d927..8b159dd5 100644
+--- a/src/devices/bus/pccard/ataflash.h
++++ b/src/devices/bus/pccard/ataflash.h
+@@ -28,7 +28,7 @@ protected:
+ private:
+ 	// device_ata_hle_interface implementation
+ 	virtual void ide_build_identify_device() override;
+-	virtual void set_irq_out(int state) override { }
++	virtual void set_irq_out(int state) override { m_irq_cb(state); }
+ 	virtual void set_dmarq_out(int state) override { }
+ 	virtual void set_dasp_out(int state) override { }
+ 	virtual void set_pdiag_out(int state) override { }
+diff --git a/src/devices/bus/pccard/pccard.cpp b/src/devices/bus/pccard/pccard.cpp
+index f90d0151..aa7eb336 100644
+--- a/src/devices/bus/pccard/pccard.cpp
++++ b/src/devices/bus/pccard/pccard.cpp
+@@ -12,7 +12,8 @@ device_pccard_interface::device_pccard_interface(const machine_config &mconfig,
+ 	m_cd2_cb(*this),
+ 	m_bvd1_cb(*this),
+ 	m_bvd2_cb(*this),
+-	m_wp_cb(*this)
++	m_wp_cb(*this),
++	m_irq_cb(*this)
+ {
+ }
+ 
+@@ -59,6 +60,7 @@ void pccard_slot_device::device_config_complete()
+ 		m_dev->bvd1().set(*this, FUNC(pccard_slot_device::update_bvd1));
+ 		m_dev->bvd2().set(*this, FUNC(pccard_slot_device::update_bvd2));
+ 		m_dev->wp().set(*this, FUNC(pccard_slot_device::update_wp));
++		m_dev->irq().set(*this, FUNC(pccard_slot_device::update_irq));
+ 	}
+ }
+ 
+@@ -120,3 +122,8 @@ void pccard_slot_device::update_wp(int state)
+ }
+ 
+ DEFINE_DEVICE_TYPE(PCCARD_SLOT, pccard_slot_device, "pccard", "PC Card Slot")
++
++void pccard_slot_device::update_irq(int state)
++{
++	m_irq_cb(state);
++}
+diff --git a/src/devices/bus/pccard/pccard.h b/src/devices/bus/pccard/pccard.h
+index 3c302ab0..4cdaf49d 100644
+--- a/src/devices/bus/pccard/pccard.h
++++ b/src/devices/bus/pccard/pccard.h
+@@ -35,6 +35,7 @@ public:
+ 	auto bvd1() { return m_bvd1_cb.bind(); }
+ 	auto bvd2() { return m_bvd2_cb.bind(); }
+ 	auto wp() { return m_wp_cb.bind(); }
++	auto irq() { return m_irq_cb.bind(); }   // IREQ# (I/O mode), 1 = asserted
+ 
+ protected:
+ 	device_pccard_interface(const machine_config &mconfig, device_t &device);
+@@ -76,6 +77,7 @@ protected:
+ 	devcb_write_line m_bvd1_cb;
+ 	devcb_write_line m_bvd2_cb;
+ 	devcb_write_line m_wp_cb;
++	devcb_write_line m_irq_cb;
+ };
+ 
+ class pccard_slot_device :
+@@ -107,6 +109,7 @@ protected:
+ 	void update_bvd1(int state);
+ 	void update_bvd2(int state);
+ 	void update_wp(int state);
++	void update_irq(int state);
+ 
+ 	device_pccard_interface *m_dev;
+ };
+diff --git a/src/devices/machine/clps6700.cpp b/src/devices/machine/clps6700.cpp
+index c1605834..fdbb79f4 100644
+--- a/src/devices/machine/clps6700.cpp
++++ b/src/devices/machine/clps6700.cpp
+@@ -30,6 +30,7 @@ clps6700_device::clps6700_device(const machine_config &mconfig, const char *tag,
+ void clps6700_device::map(address_map &map)
+ {
+ 	map(0x0000000, 0x3ffffff).rw(m_pccard, FUNC(pccard_slot_device::read_reg), FUNC(pccard_slot_device::write_reg));
++	map(0x4000000, 0x7ffffff).rw(FUNC(clps6700_device::io_r), FUNC(clps6700_device::io_w));
+ 	map(0x8000000, 0xbffffff).rw(m_pccard, FUNC(pccard_slot_device::read_memory), FUNC(pccard_slot_device::write_memory));
+ 	map(0xc000000, 0xfffffff).rw(FUNC(clps6700_device::register_r), FUNC(clps6700_device::register_w));
+ }
+@@ -162,10 +163,14 @@ void clps6700_device::register_w(offs_t offset, uint32_t data)
+ 	case 0x0400:
+ 		LOGMASKED(LOG_REG, "%s: write PC Card Interrupt Mask, %04x = %04x\n", machine().describe_context(), offset, data);
+ 		m_int_mask = data;
++		update_pirq();
+ 		break;
+ 	case 0x0800:
+ 		LOGMASKED(LOG_REG, "%s: write PC Card Interrupt Clear, %04x = %04x\n", machine().describe_context(), offset, data);
+ 		m_int_status &= ~data;
++		if (!BIT(m_int_input, PCM_RDY))         // IREQ# still asserted: latch it again (level)
++			m_int_status |= 1 << PCM_RDY;
++		update_pirq();
+ 		break;
+ 	case 0x0c00:
+ 		LOGMASKED(LOG_REG, "%s: write PC Card Interrupt Output Select, %04x = %04x\n", machine().describe_context(), offset, data);
+@@ -231,3 +236,80 @@ void clps6700_device::register_w(offs_t offset, uint32_t data)
+ 		break;
+ 	}
+ }
++
++
++// PC card I/O space with standard PCMCIA ATA byte addressing (contiguous I/O configuration):
++// byte 0/8 data (16-bit), 1-7 task file, 0xd error, 0xe alternate status / device control,
++// 0xf drive address.  The card's read_memory/write_memory use one register per 16-bit word,
++// so translate byte offsets to register numbers here.
++static int clps6700_ata_reg(int byte)
++{
++	switch (byte & 0xf)
++	{
++	case 0x8: return 0;
++	case 0x9: return 0;
++	case 0xd: return 1;
++	case 0xe: return 8 + 6;
++	case 0xf: return 8 + 7;
++	default:  return byte & 7;
++	}
++}
++
++uint32_t clps6700_device::io_r(offs_t offset, uint32_t mem_mask)
++{
++	uint32_t data = 0;
++	for (int half = 0; half < 2; half++)
++	{
++		uint32_t hmask = (mem_mask >> (16 * half)) & 0xffff;
++		if (!hmask)
++			continue;
++		int byte = (offset << 2) + 2 * half;
++		if (hmask == 0xffff)                    // 16-bit access: data register (or register pair)
++			data |= uint32_t(m_pccard->read_memory(clps6700_ata_reg(byte), 0xffff)) << (16 * half);
++		else
++		{
++			for (int lane = 0; lane < 2; lane++)
++				if (BIT(hmask, 8 * lane, 8))
++					data |= uint32_t(m_pccard->read_memory(clps6700_ata_reg(byte + lane), 0x00ff) & 0xff) << (16 * half + 8 * lane);
++		}
++	}
++	return data;
++}
++
++void clps6700_device::io_w(offs_t offset, uint32_t data, uint32_t mem_mask)
++{
++	for (int half = 0; half < 2; half++)
++	{
++		uint32_t hmask = (mem_mask >> (16 * half)) & 0xffff;
++		if (!hmask)
++			continue;
++		int byte = (offset << 2) + 2 * half;
++		uint16_t hdata = data >> (16 * half);
++		if (hmask == 0xffff)
++			m_pccard->write_memory(clps6700_ata_reg(byte), hdata, 0xffff);
++		else
++		{
++			for (int lane = 0; lane < 2; lane++)
++				if (BIT(hmask, 8 * lane, 8))
++					m_pccard->write_memory(clps6700_ata_reg(byte + lane), (hdata >> (8 * lane)) & 0xff, 0x00ff);
++		}
++	}
++}
++
++// An asserted card interrupt (RDY/IREQ# low) latches the RDY status bit; PIRQ follows the
++// enabled status bits (EPOC writes 0400h to the mask to enable RDY/IREQ).
++void clps6700_device::write_pcm_irq(int state)
++{
++	LOGMASKED(LOG_PCCARD, "%s: card IREQ %d\n", machine().describe_context(), state);
++	set_input_level(PCM_RDY, !state);
++	if (state)
++		m_int_status |= 1 << PCM_RDY;
++	update_pirq();
++}
++
++void clps6700_device::update_pirq()
++{
++	int pirq = (m_int_status & m_int_mask & 0x7ff) ? 1 : 0;
++	LOGMASKED(LOG_PCCARD, "PIRQ %d (status %03x mask %03x)\n", pirq, m_int_status, m_int_mask);
++	m_pirq_handler(pirq);
++}
+diff --git a/src/devices/machine/clps6700.h b/src/devices/machine/clps6700.h
+index 4c6cbc8a..24df9cbe 100644
+--- a/src/devices/machine/clps6700.h
++++ b/src/devices/machine/clps6700.h
+@@ -32,6 +32,7 @@ public:
+ 	void write_pcm_cd1(int state)  { set_input_level(PCM_CD1, state); }
+ 	void write_pcm_cd2(int state)  { set_input_level(PCM_CD2, state); }
+ 	void write_pcm_wp(int state)   { set_input_level(PCM_WP, state); }
++	void write_pcm_irq(int state);  // card IREQ# on the RDY/BSY pin in I/O mode, 1 = asserted
+ 
+ 	void map(address_map &map) ATTR_COLD;
+ 
+@@ -42,9 +43,12 @@ protected:
+ 
+ private:
+ 	uint32_t register_r(offs_t offset);
++	uint32_t io_r(offs_t offset, uint32_t mem_mask);
++	void io_w(offs_t offset, uint32_t data, uint32_t mem_mask);
+ 	void register_w(offs_t offset, uint32_t data);
+ 
+ 	void set_input_level(int bit, int state);
++	void update_pirq();
+ 
+ 	required_device<pccard_slot_device> m_pccard;
+ 
+diff --git a/src/mame/psion/osaris.cpp b/src/mame/psion/osaris.cpp
+index 5b6926ca..5405a9ba 100644
+--- a/src/mame/psion/osaris.cpp
++++ b/src/mame/psion/osaris.cpp
+@@ -438,7 +438,7 @@ void osaris_state::osaris(machine_config &config)
+ 	ADC12138(config, "adc");
+ 
+ 	CLPS6700(config, m_clps6700).set_pccard(m_pccard);
+-	//m_clps6700->pirq_handler().set(m_soc, FUNC(clps7111_device::eint2_w));
++	m_clps6700->pirq_handler().set(m_soc, FUNC(clps7111_device::extfiq_w)); // PC card PIRQ -> nEXTFIQ (EPOC enables only EXTFIQ/MCINT)
+ 
+ 	PCCARD_SLOT(config, m_pccard, pcmcia_devices, "cf");
+ 	m_pccard->cd1().set(m_clps6700, FUNC(clps6700_device::write_pcm_cd1));
+@@ -446,6 +446,7 @@ void osaris_state::osaris(machine_config &config)
+ 	m_pccard->bvd1().set(m_clps6700, FUNC(clps6700_device::write_pcm_bvd1));
+ 	m_pccard->bvd2().set(m_clps6700, FUNC(clps6700_device::write_pcm_bvd2));
+ 	m_pccard->wp().set(m_clps6700, FUNC(clps6700_device::write_pcm_wp));
++	m_pccard->irq().set(m_clps6700, FUNC(clps6700_device::write_pcm_irq));
+ }
+ 
+ 

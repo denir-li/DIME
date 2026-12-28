@@ -1,0 +1,538 @@
+SPDX-License-Identifier: BSD-3-Clause
+Modifications to MAME source files; each hunk follows the license of the file it changes.
+Apply after mame-osaris-cf.patch, mame-5mx-serial.patch and mame-osaris-serial.patch.
+
+--- a/src/mame/psion/etna.cpp
++++ b/src/mame/psion/etna.cpp
+@@ -6,6 +6,21 @@
+ 
+     ETNA is a peripheral ASIC incorporating a PCMCIA controller.
+ 
++    There is no public documentation. This is the register layout
++    implemented here; it has been checked by running EPOC R3 and R5 with
++    CompactFlash cards:
++
++    06  R   card interrupt status: 0 IREQ, 1 STSCHG, 2 RDY change (socket 0),
++            3-5 the same for socket 1
++    07  RW  card interrupt mask
++    08  W   card interrupt clear
++    09  R   socket 0 pins: 0 CD1, 1 CD2, 2 VS1, 3 VS2, 4 BVD1, 5 BVD2,
++            6 RDY/-IREQ, 7 WP
++    0a  R   socket 1 pins
++    0b  RW  socket control: bit 1 (socket 0) and bit 2 (socket 1) = card RESET
++    0d  RW  access timing. must read back the value written,
++            otherwise EPOC does not use the socket
++
+     More info:
+         https://github.com/Treeki/WindEmu
+ 
+@@ -20,15 +35,23 @@
+ #define LOG_UNKNOWN     (1U << 3)
+ #define LOG_ALL         (LOG_READS | LOG_WRITES | LOG_UNKNOWN)
+ 
+-#define VERBOSE         (0)
++#define LOG_CARD        (1U << 4)
++#define LOG_IRQ         (1U << 5)
++
++//#define VERBOSE         (LOG_ALL | LOG_CARD | LOG_IRQ)
+ #include "logmacro.h"
+ 
++
+ DEFINE_DEVICE_TYPE(ETNA, etna_device, "etna", "Psion ASIC12 (ETNA)")
+ 
+ etna_device::etna_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
+ 	: device_t(mconfig, ETNA, tag, owner, clock)
++	, m_pccard(*this, finder_base::DUMMY_TAG)
+ 	, m_porta_r(*this, 0x00)
+ 	, m_porta_w(*this)
++	, m_irq_cb(*this)
++	, m_pins(0xff)          // empty socket: everything pulled up
++	, m_ireq(0)
+ {
+ }
+ 
+@@ -36,140 +59,187 @@
+ {
+ 	save_item(NAME(m_pending_ints));
+ 	save_item(NAME(m_regs));
++	save_item(NAME(m_pins));
++	save_item(NAME(m_ireq));
+ }
+ 
+ void etna_device::device_reset()
+ {
+ 	m_pending_ints = 0;
+-
+ 	std::fill(std::begin(m_regs), std::end(m_regs), 0);
++	update_irq();
++}
++
++void etna_device::update_irq()
++{
++	// IREQ is a level, the other sources are latched until cleared
++	if (m_ireq)
++		m_pending_ints |= 0x01;
++	else
++		m_pending_ints &= ~0x01;
++
++	const int state = (m_pending_ints & m_regs[REG_PCCD_INT_MASK]) ? 1 : 0;
++	LOGMASKED(LOG_IRQ, "irq %d (status %02x mask %02x)\n", state, m_pending_ints, m_regs[REG_PCCD_INT_MASK]);
++	m_irq_cb(state);
++}
++
++void etna_device::set_pin(int bit, int state)
++{
++	if (state)
++		m_pins |= 1 << bit;
++	else
++		m_pins &= ~(1 << bit);
++}
++
++void etna_device::write_pcm_irq(int state)
++{
++	LOGMASKED(LOG_CARD, "card IREQ %d\n", state);
++	if (m_ireq != state)
++		m_pending_ints |= 0x04;     // RDY changed
++	m_ireq = state;
++	set_pin(PIN_RDY, !state);       // shared RDY/-IREQ pin
++	update_irq();
+ }
+ 
+ void etna_device::regs_w(offs_t offset, uint8_t data)
+ {
++	offset &= 0x0f;
++	LOGMASKED(LOG_WRITES, "%s: reg write %x = %02x\n", machine().describe_context(), offset, data);
++
+ 	switch (offset)
+ 	{
+-		case REG_UNK0:
+-			LOGMASKED(LOG_WRITES, "%s: etna reg write: UNK0 = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_UNK1:
+-			LOGMASKED(LOG_WRITES, "%s: etna reg write: UNK1 = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_UART_INT_STATUS:
+-			LOGMASKED(LOG_WRITES, "%s: etna reg write: INT_STATUS = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_UART_INT_MASK:
+-			LOGMASKED(LOG_WRITES, "%s: etna reg write: INT_MASK = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_UART_BAUD_LO:
+-			LOGMASKED(LOG_WRITES, "%s: etna reg write: BAUD_LO = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_UART_BAUD_HI:
+-			LOGMASKED(LOG_WRITES, "%s: etna reg write: BAUD_HI = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_PCCD_INT_STATUS:
+-			LOGMASKED(LOG_WRITES, "%s: etna reg write: PCCD_INT_STATUS = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_PCCD_INT_MASK:
+-			LOGMASKED(LOG_WRITES, "%s: etna reg write: PCCD_INT_MASK = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_INT_CLEAR:
+-			LOGMASKED(LOG_WRITES, "%s: etna reg write: INT_CLEAR = %02x\n", machine().describe_context(), data);
+-			m_pending_ints &= ~data;
+-			break;
+-		case REG_SKT_VAR_A0:
+-			LOGMASKED(LOG_WRITES, "%s: etna reg write: SKT_VAR_A0 = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_SKT_VAR_A1:
+-			LOGMASKED(LOG_WRITES, "%s: etna reg write: SKT_VAR_A1 = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_SKT_CTRL:
+-			LOGMASKED(LOG_WRITES, "%s: etna reg write: SKT_CTRL = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_PORTA:
+-			LOGMASKED(LOG_WRITES, "%s: etna reg write: PORTA = %02x\n", machine().describe_context(), data);
+-			//m_regs[REG_PORTA] = data;
+-			m_porta_w(data);
+-			break;
+-		case REG_SKT_VAR_B0:
+-			LOGMASKED(LOG_WRITES, "%s: etna reg write: SKT_VAR_B0 = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_SKT_VAR_B1:
+-			LOGMASKED(LOG_WRITES, "%s: etna reg write: SKT_VAR_B1 = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_WAKE2:
+-			LOGMASKED(LOG_WRITES, "%s: etna reg write: WAKE2 = %02x\n", machine().describe_context(), data);
+-			m_regs[REG_WAKE2] = data;
+-			break;
+-		default:
+-			LOGMASKED(LOG_UNKNOWN, "%s: etna reg write: Unknown = %02x\n", machine().describe_context(), data);
+-			break;
++	case REG_UART_INT_STATUS:
++	case REG_PCCD_INT_STATUS:
++	case REG_SKT_VAR_A0:
++	case REG_SKT_VAR_A1:
++		break;
++	case REG_PCCD_INT_MASK:
++		m_regs[offset] = data;
++		update_irq();
++		break;
++	case REG_INT_CLEAR:
++		m_pending_ints &= ~data;
++		update_irq();
++		break;
++	case REG_SKT_CTRL:
++		if (BIT(~data & m_regs[offset], 1))
++		{
++			LOGMASKED(LOG_CARD, "card reset\n");
++			if (m_pccard)
++				m_pccard->reset();
++		}
++		m_regs[offset] = data;
++		break;
++	case REG_PORTA:
++		m_regs[offset] = data;
++		m_porta_w(data);
++		break;
++	default:
++		m_regs[offset] = data;
++		break;
+ 	}
+ }
+ 
+ uint8_t etna_device::regs_r(offs_t offset)
+ {
+-	uint8_t data = 0;
++	offset &= 0x0f;
++	uint8_t data = m_regs[offset];
+ 
+ 	switch (offset)
+ 	{
+-		case REG_UNK0:
+-			LOGMASKED(LOG_READS, "%s: etna reg read: UNK0 = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_UNK1:
+-			LOGMASKED(LOG_READS, "%s: etna reg read: UNK1 = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_UART_INT_STATUS:
+-			LOGMASKED(LOG_READS, "%s: etna reg read: INT_STATUS = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_UART_INT_MASK:
+-			LOGMASKED(LOG_READS, "%s: etna reg read: INT_MASK = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_UART_BAUD_LO:
+-			LOGMASKED(LOG_READS, "%s: etna reg read: BAUD_LO = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_UART_BAUD_HI:
+-			LOGMASKED(LOG_READS, "%s: etna reg read: BAUD_HI = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_PCCD_INT_STATUS:
+-			LOGMASKED(LOG_READS, "%s: etna reg read: PCCD_INT_STATUS = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_PCCD_INT_MASK:
+-			LOGMASKED(LOG_READS, "%s: etna reg read: PCCD_INT_MASK = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_INT_CLEAR:
+-			data = 0;
+-			LOGMASKED(LOG_READS, "%s: etna reg read: INT_CLEAR = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_SKT_VAR_A0:
+-			data = 1;
+-			LOGMASKED(LOG_READS, "%s: etna reg read: SKT_VAR_A0 = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_SKT_VAR_A1:
+-			data = 0;
+-			LOGMASKED(LOG_READS, "%s: etna reg read: SKT_VAR_A1 = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_SKT_CTRL:
+-			LOGMASKED(LOG_READS, "%s: etna reg read: SKT_CTRL = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_PORTA:
+-			//data = m_regs[REG_PORTA];
++	case REG_UART_INT_STATUS:
++	case REG_INT_CLEAR:
++		data = 0;
++		break;
++	case REG_PCCD_INT_STATUS:
++		data = m_pending_ints;
++		break;
++	case REG_SKT_VAR_A0:
++		data = m_pins;
++		break;
++	case REG_SKT_VAR_A1:
++		data = 0xff;                // socket 1 is not fitted
++		break;
++	case REG_PORTA:
++		if (!machine().side_effects_disabled())
+ 			data = m_porta_r();
+-			LOGMASKED(LOG_READS, "%s: etna reg read: PORTA = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_SKT_VAR_B0:
+-			LOGMASKED(LOG_READS, "%s: etna reg read: SKT_VAR_B0 = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_SKT_VAR_B1:
+-			LOGMASKED(LOG_READS, "%s: etna reg read: SKT_VAR_B1 = %02x\n", machine().describe_context(), data);
+-			break;
+-		case REG_WAKE2:
+-			data = m_regs[REG_WAKE2];
+-			LOGMASKED(LOG_READS, "%s: etna reg read: WAKE2 = %02x\n", machine().describe_context(), data);
+-			break;
+-		default:
+-			LOGMASKED(LOG_UNKNOWN, "%s: etna reg read: Unknown = %02x\n", machine().describe_context(), data);
+-			break;
++		break;
+ 	}
++
++	if (!machine().side_effects_disabled())
++		LOGMASKED(LOG_READS, "%s: reg read  %x = %02x\n", machine().describe_context(), offset, data);
+ 	return data;
+ }
++
++
++// Four 64MB windows: attribute, common memory, 8-bit I/O, 16-bit I/O.
++void etna_device::pccard_map(address_map &map)
++{
++	map(0x00000000, 0x03ffffff).rw(FUNC(etna_device::attr_r), FUNC(etna_device::attr_w));
++	map(0x04000000, 0x0fffffff).rw(FUNC(etna_device::ata_r), FUNC(etna_device::ata_w));
++}
++
++// attribute memory lives on the even bytes
++uint16_t etna_device::attr_r(offs_t offset, uint16_t mem_mask)
++{
++	const uint16_t data = m_pccard->read_reg(offset, mem_mask) & 0xff;
++	if (!machine().side_effects_disabled())
++		LOGMASKED(LOG_CARD, "%s: attr read  %07x = %04x & %04x\n", machine().describe_context(), offset << 1, data, mem_mask);
++	return data;
++}
++
++void etna_device::attr_w(offs_t offset, uint16_t data, uint16_t mem_mask)
++{
++	LOGMASKED(LOG_CARD, "%s: attr write %07x = %04x & %04x\n", machine().describe_context(), offset << 1, data, mem_mask);
++	if (ACCESSING_BITS_0_7)
++		m_pccard->write_reg(offset, data & 0xff, 0x00ff);
++}
++
++// Standard PCMCIA ATA byte addressing (contiguous I/O or memory mapped): 0/8 data, 1-7 task file,
++// d error, e alternate status / device control, f drive address. The card model uses one register per word.
++static int ata_reg(int byte)
++{
++	switch (byte & 0xf)
++	{
++	case 0x8: case 0x9: return 0;
++	case 0xd: return 1;
++	case 0xe: return 8 + 6;
++	case 0xf: return 8 + 7;
++	default:  return byte & 7;
++	}
++}
++
++uint16_t etna_device::ata_r(offs_t offset, uint16_t mem_mask)
++{
++	if (machine().side_effects_disabled())
++		return 0xffff;
++
++	const int byte = (offset << 1) & 0xf;
++	uint16_t data = 0;
++	if (mem_mask == 0xffff && !(byte & 7))
++		data = m_pccard->read_memory(0, 0xffff);
++	else
++	{
++		if (ACCESSING_BITS_0_7)
++			data |= m_pccard->read_memory(ata_reg(byte), 0x00ff) & 0xff;
++		if (ACCESSING_BITS_8_15)
++			data |= (m_pccard->read_memory(ata_reg(byte + 1), 0x00ff) & 0xff) << 8;
++	}
++	LOGMASKED(LOG_CARD, "%s: card read  %07x = %04x & %04x\n", machine().describe_context(), (offset << 1) + 0x4000000, data, mem_mask);
++	return data;
++}
++
++void etna_device::ata_w(offs_t offset, uint16_t data, uint16_t mem_mask)
++{
++	const int byte = (offset << 1) & 0xf;
++	LOGMASKED(LOG_CARD, "%s: card write %07x = %04x & %04x\n", machine().describe_context(), (offset << 1) + 0x4000000, data, mem_mask);
++	if (mem_mask == 0xffff && !(byte & 7))
++		m_pccard->write_memory(0, data, 0xffff);
++	else
++	{
++		if (ACCESSING_BITS_0_7)
++			m_pccard->write_memory(ata_reg(byte), data & 0xff, 0x00ff);
++		if (ACCESSING_BITS_8_15)
++			m_pccard->write_memory(ata_reg(byte + 1), data >> 8, 0x00ff);
++	}
++}
+--- a/src/mame/psion/etna.h
++++ b/src/mame/psion/etna.h
+@@ -11,6 +11,8 @@
+ 
+ #pragma once
+ 
++#include "bus/pccard/pccard.h"
++
+ 
+ class etna_device : public device_t
+ {
+@@ -23,16 +25,21 @@
+ 	void regs_w(offs_t offset, uint8_t data);
+ 	uint8_t regs_r(offs_t offset);
+ 
+-	//void write_pc1_bvd1(int state) { set_input_level(PC1_BVD1, state); }
+-	//void write_pc1_bvd2(int state) { set_input_level(PC1_BVD2, state); }
+-	//void write_pc1_cd1(int state)  { set_input_level(PC1_CD1, state); }
+-	//void write_pc1_cd2(int state)  { set_input_level(PC1_CD2, state); }
+-	//void write_pc1_wp(int state)   { set_input_level(PC1_WP, state); }
+-	//void write_pc2_bvd1(int state) { set_input_level(PC2_BVD1, state); }
+-	//void write_pc2_bvd2(int state) { set_input_level(PC2_BVD2, state); }
+-	//void write_pc2_cd1(int state)  { set_input_level(PC2_CD1, state); }
+-	//void write_pc2_cd2(int state)  { set_input_level(PC2_CD2, state); }
+-	//void write_pc2_wp(int state)   { set_input_level(PC2_WP, state); }
++	template <typename T> void set_pccard(T &&tag) { m_pccard.set_tag(std::forward<T>(tag)); }
++	auto irq_handler() { return m_irq_cb.bind(); }
++
++	void pccard_map(address_map &map) ATTR_COLD;
++
++	// one 16-bit card cycle, offset in halfwords from the start of the four windows
++	uint16_t pccard_r(offs_t offset, uint16_t mem_mask = ~0) { return (offset >> 25) ? ata_r(offset & 0x1ffffff, mem_mask) : attr_r(offset, mem_mask); }
++	void pccard_w(offs_t offset, uint16_t data, uint16_t mem_mask = ~0) { if (offset >> 25) ata_w(offset & 0x1ffffff, data, mem_mask); else attr_w(offset, data, mem_mask); }
++
++	void write_pcm_cd1(int state)  { set_pin(PIN_CD1, state); set_pin(PIN_VS1, state); } // CompactFlash grounds VS1
++	void write_pcm_cd2(int state)  { set_pin(PIN_CD2, state); }
++	void write_pcm_bvd1(int state) { set_pin(PIN_BVD1, state); }
++	void write_pcm_bvd2(int state) { set_pin(PIN_BVD2, state); }
++	void write_pcm_wp(int state)   { set_pin(PIN_WP, state); }
++	void write_pcm_irq(int state);
+ 
+ protected:
+ 	// device_t overrides
+@@ -40,7 +47,15 @@
+ 	virtual void device_reset() override ATTR_COLD;
+ 
+ private:
+-	//void set_input_level(uint16_t mask, int state);
++	enum { PIN_CD1, PIN_CD2, PIN_VS1, PIN_VS2, PIN_BVD1, PIN_BVD2, PIN_RDY, PIN_WP };
++
++	void set_pin(int bit, int state);
++	void update_irq();
++
++	uint16_t attr_r(offs_t offset, uint16_t mem_mask = ~0);
++	void attr_w(offs_t offset, uint16_t data, uint16_t mem_mask = ~0);
++	uint16_t ata_r(offs_t offset, uint16_t mem_mask = ~0);
++	void ata_w(offs_t offset, uint16_t data, uint16_t mem_mask = ~0);
+ 
+ 	enum
+ 	{
+@@ -62,12 +77,17 @@
+ 		REG_WAKE2
+ 	};
+ 
++	optional_device<pccard_slot_device> m_pccard;
++
+ 	devcb_read8 m_porta_r;
+ 	devcb_write8 m_porta_w;
++	devcb_write_line m_irq_cb;
+ 
+ 	uint8_t m_pending_ints;
+ 
+ 	uint8_t m_regs[0x10];
++	uint8_t m_pins;
++	int m_ireq;
+ };
+ 
+ DECLARE_DEVICE_TYPE(ETNA, etna_device)
+--- a/src/mame/psion/psion5.cpp
++++ b/src/mame/psion/psion5.cpp
+@@ -79,6 +79,8 @@
+ 	uint8_t m_portc = 0;
+ 	void portd_w(uint8_t data);
+ 	uint16_t adc_r(offs_t offset);
++	uint32_t pccard_r(offs_t offset, uint32_t mem_mask = ~0);
++	void pccard_w(offs_t offset, uint32_t data, uint32_t mem_mask = ~0);
+ 	uint8_t etna_porta_r();
+ 	void etna_porta_w(uint8_t data);
+ 	void update_amp();
+@@ -282,6 +284,34 @@
+ }
+ 
+ 
++// The ARM7100 runs a word access to PC card space as a single 16-bit card cycle on D0-D15, with A25
++// supplying A1 (EPOC R3 keeps two chunks 0x02000000 apart and picks one by bit 1 of the card address)
++uint32_t psion5_state::pccard_r(offs_t offset, uint32_t mem_mask)
++{
++	if (mem_mask == 0xffffffff)
++		return m_etna->pccard_r((offset << 1) | BIT(offset, 23), 0xffff);
++
++	uint32_t data = 0;
++	if (ACCESSING_BITS_0_15)
++		data |= m_etna->pccard_r(offset << 1, mem_mask & 0xffff);
++	if (ACCESSING_BITS_16_31)
++		data |= uint32_t(m_etna->pccard_r((offset << 1) | 1, mem_mask >> 16)) << 16;
++	return data;
++}
++
++void psion5_state::pccard_w(offs_t offset, uint32_t data, uint32_t mem_mask)
++{
++	if (mem_mask == 0xffffffff)
++	{
++		m_etna->pccard_w((offset << 1) | BIT(offset, 23), data & 0xffff, 0xffff);
++		return;
++	}
++	if (ACCESSING_BITS_0_15)
++		m_etna->pccard_w(offset << 1, data & 0xffff, mem_mask & 0xffff);
++	if (ACCESSING_BITS_16_31)
++		m_etna->pccard_w((offset << 1) | 1, data >> 16, mem_mask >> 16);
++}
++
+ uint8_t psion5_state::etna_porta_r()
+ {
+ 	uint8_t data = 0x00;
+@@ -317,7 +347,7 @@
+ 	map(0x00000000, 0x003fffff).mirror(0x0fc00000).rom().region("maincpu", 0);
+ 	map(0x10000000, 0x103fffff).mirror(0x0fc00000).rom().region("maincpu", 0x400000);
+ 	map(0x20000000, 0x20000fff).rw(m_etna, FUNC(etna_device::regs_r), FUNC(etna_device::regs_w));
+-	//map(0x40000000, 0x4fffffff).m(m_etna, FUNC(etna_device::pccard_map<0>));
++	map(0x40000000, 0x4fffffff).rw(FUNC(psion5_state::pccard_r), FUNC(psion5_state::pccard_w));
+ 	map(0x80000000, 0x80001fff).rw(m_soc, FUNC(clps7110_device::periphs_r), FUNC(clps7110_device::periphs_w));
+ }
+ 
+@@ -487,11 +517,14 @@
+ 	m_etna->porta_w().set(FUNC(psion5_state::etna_porta_w));
+ 
+ 	PCCARD_SLOT(config, m_pccard, pcmcia_devices, "cf");
+-	//m_pccard->cd1().set(m_etna, FUNC(etna_device::write_pcm_cd1<0>));
+-	//m_pccard->cd2().set(m_etna, FUNC(etna_device::write_pcm_cd2<0>));
+-	//m_pccard->bvd1().set(m_etna, FUNC(etna_device::write_pcm_bvd1<0>));
+-	//m_pccard->bvd2().set(m_etna, FUNC(etna_device::write_pcm_bvd2<0>));
+-	//m_pccard->wp().set(m_etna, FUNC(etna_device::write_pcm_wp<0>));
++	m_etna->set_pccard(m_pccard);
++	m_etna->irq_handler().set(m_soc, FUNC(clps7110_device::eint1_w));
++	m_pccard->cd1().set(m_etna, FUNC(etna_device::write_pcm_cd1));
++	m_pccard->cd2().set(m_etna, FUNC(etna_device::write_pcm_cd2));
++	m_pccard->bvd1().set(m_etna, FUNC(etna_device::write_pcm_bvd1));
++	m_pccard->bvd2().set(m_etna, FUNC(etna_device::write_pcm_bvd2));
++	m_pccard->wp().set(m_etna, FUNC(etna_device::write_pcm_wp));
++	m_pccard->irq().set(m_etna, FUNC(etna_device::write_pcm_irq));
+ 
+ 	SCREEN(config, m_screen).set_lcd();
+ 	m_screen->set_refresh_hz(58);
+--- a/src/mame/psion/psion5mx.cpp
++++ b/src/mame/psion/psion5mx.cpp
+@@ -407,7 +407,7 @@
+ void psion5mx_state::s5mx_map(address_map &map)
+ {
+ 	map(0x20000000, 0x20000fff).rw(m_etna, FUNC(etna_device::regs_r), FUNC(etna_device::regs_w));
+-	//map(0x40000000, 0x4fffffff).m(m_etna, FUNC(etna_device::pccard_map<0>));
++	map(0x40000000, 0x4fffffff).m(m_etna, FUNC(etna_device::pccard_map));
+ 	map(0x80000000, 0x80000fff).rw(m_windermere, FUNC(windermere_device::periphs_r), FUNC(windermere_device::periphs_w));
+ }
+ 
+@@ -690,11 +690,14 @@
+ 
+ 	PCCARD_SLOT(config, m_pccard, pcmcia_devices, "cf");
+ 
+-	//m_pccard->cd1().set(m_etna, FUNC(etna_device::write_pcm_cd1<0>));
+-	//m_pccard->cd2().set(m_etna, FUNC(etna_device::write_pcm_cd2<0>));
+-	//m_pccard->bvd1().set(m_etna, FUNC(etna_device::write_pcm_bvd1<0>));
+-	//m_pccard->bvd2().set(m_etna, FUNC(etna_device::write_pcm_bvd2<0>));
+-	//m_pccard->wp().set(m_etna, FUNC(etna_device::write_pcm_wp<0>));
++	m_etna->set_pccard(m_pccard);
++	m_etna->irq_handler().set(m_windermere, FUNC(windermere_device::eint1_w));
++	m_pccard->cd1().set(m_etna, FUNC(etna_device::write_pcm_cd1));
++	m_pccard->cd2().set(m_etna, FUNC(etna_device::write_pcm_cd2));
++	m_pccard->bvd1().set(m_etna, FUNC(etna_device::write_pcm_bvd1));
++	m_pccard->bvd2().set(m_etna, FUNC(etna_device::write_pcm_bvd2));
++	m_pccard->wp().set(m_etna, FUNC(etna_device::write_pcm_wp));
++	m_pccard->irq().set(m_etna, FUNC(etna_device::write_pcm_irq));
+ 
+ 	MICROPHONE(config, m_mic, 1).front_center();
+ 	m_mic->add_route(0, m_codec, 1.0);

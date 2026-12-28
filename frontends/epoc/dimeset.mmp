@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0 OR BSD-2-Clause-Patent
+// DIMESET.EXE：把 dime 設成系統的 FEP / select dime as the FEP
+TARGET          dimeset.exe
+TARGETTYPE      exe
+UID             0 0
+PROJECT         dime
+SUBPROJECT      frontends/epoc
+SOURCE          DimeSet.cpp
+SYSTEMINCLUDE   \epoc32\include
+LIBRARY         euser.lib efsrv.lib estor.lib brdcst.lib

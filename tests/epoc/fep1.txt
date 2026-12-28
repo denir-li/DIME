@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0 OR BSD-2-Clause-Patent
+wait 60
+load fepfiles
+wait 200
+tap 94 268
+wait 300
+snap
+wait 6000000
+quit
