@@ -6,7 +6,7 @@
 跨平台的中日韓輸入法：一份可攜的 C 核心，加上各平台的前端。和顯示層 [DTRE](https://github.com/denir-li/dtre)
 合稱 Denir CJK System（祐外掛中日韓系統）。
 
-> **開發中（0.94）**：目前只在模擬器和主機上測過，**沒有任何平台在實機上驗證過**。
+> **開發中（0.94）**：**只有 AlphaSmart NEO 在實機上用過**，其他平台目前只在模擬器和主機上測過。
 
 ## 為什麼做
 
@@ -32,6 +32,7 @@
 <tr><td align="center"><img src="docs/images/haiku-bopomofo.png" alt="Haiku" width="400"><br>Haiku</td><td align="center"><img src="docs/images/dos-edit.png" alt="DOS（FreeDOS EDIT）" width="400"><br>DOS（FreeDOS EDIT）</td></tr>
 <tr><td align="center"><img src="docs/images/uefi-candidates.png" alt="UEFI Shell" width="400"><br>UEFI Shell</td><td align="center"><img src="docs/images/epoc-candidates.png" alt="EPOC（Psion Series 5mx）" width="400"><br>EPOC（Psion Series 5mx）</td></tr>
 <tr><td align="center"><img src="docs/images/palmos-dialog.png" alt="Palm OS" width="240"><br>Palm OS</td><td align="center"><img src="docs/images/palmos-address.png" alt="Palm OS，送進通訊錄的字" width="240"><br>Palm OS，送進通訊錄的字</td></tr>
+<tr><td align="center"><img src="docs/images/neo-candidates.png" alt="AlphaSmart NEO 選字（MAME 模擬器）" width="400"><br>AlphaSmart NEO 選字（MAME 模擬器）</td><td align="center"><img src="docs/images/neo-associations.png" alt="AlphaSmart NEO 聯想詞（MAME 模擬器）" width="400"><br>AlphaSmart NEO 聯想詞（MAME 模擬器）</td></tr>
 </table>
 
 都是在模擬器上擷取的。DOS、UEFI、EPOC、Palm OS 上，其他程式裡的中文由 DTRE 顯示。各前端的 README 有更多畫面。
@@ -48,6 +49,7 @@
 | Haiku | [`frontends/haiku`](frontends/haiku/README.zh-TW.md) | QEMU（R1/beta5、R1/beta6） | 內建字型缺部分喃字 |
 | EPOC ER3、ER4、ER5 | [`frontends/epoc`](frontends/epoc/README.zh-TW.md) | MAME（Series 5mx、Revo、OsariS、Series 5） | FEP 只支援 ER5，其他用彈出視窗 |
 | Palm OS 3.5～5.x | [`frontends/palmos`](frontends/palmos/README.zh-TW.md) | CloudpilotEmu | 3.5 以下不支援；OS 5 的系統模式只在點鍵盤鈕時有作用 |
+| AlphaSmart NEO | [`frontends/neo`](frontends/neo/README.zh-TW.md) | 實機（System 3.2）、MAME（原廠韌體 3.15） | 只在自己的編輯器裡輸入；詞庫較小 |
 
 設定方式因平台而異，見各前端的 README。`docs/` 和 `tests/` 的文件也有中英兩種版本。
 
@@ -94,6 +96,7 @@ if (!(r & DIME_R_CONSUMED)) { /* 把按鍵交給應用程式 */ }
 - **[DTRE](https://github.com/denir-li/dtre)**（Denir Text Rendering Engine）是顯示層，為另一個專案：
   - DOS 必須搭配它，中文版 Windows 9x 的 DOS 視窗除外。
   - UEFI、U-Boot、libpayload 有載入它時，用它畫字和組字列。
+  - AlphaSmart NEO 必須安裝它的字型 applet。
   - GRUB、Haiku 可以用它的字型；EPOC（DTREON）和 Palm OS 4.x 以前靠它在其他程式裡顯示中文。
 - 0.53 版以前叫 `dime-core`。
 - 正式釋出位置：https://github.com/denir-li/dime

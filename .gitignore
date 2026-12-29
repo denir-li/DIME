@@ -6,6 +6,7 @@ __pycache__/
 *.prc
 *.marm
 *.sis
+*.OS3KApp
 /frontends/palmos/obj/
 /frontends/palmos/*.bin
 /frontends/palmos/dime

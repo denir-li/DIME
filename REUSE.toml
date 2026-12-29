@@ -12,7 +12,7 @@ SPDX-FileCopyrightText = "2026 Denir Li"
 path = [
   "LICENSE", "NOTICE", "REUSE.toml", ".gitignore", ".gitattributes",
   "tools/extra.txt", "frontends/libpayload/lp.config", "frontends/grub/Makefile.core.def",
-  "frontends/palmos/*.bmp", "tests/epoc/cf-cis.bin", "tests/**.png", "docs/images/*.png",
+  "frontends/palmos/*.bmp", "tests/epoc/cf-cis.bin", "tests/**.png", "tests/neo/sentences.txt", "docs/images/*.png",
 ]
 precedence = "override"
 SPDX-FileCopyrightText = "2026 Denir Li"

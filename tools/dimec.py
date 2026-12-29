@@ -8,7 +8,7 @@
   --charset CODEC   只保留目標平台顯示得了的字，例如 DOS 的 Big5 顯示層用 big5eten、
                     GB2312 用 gb2312、日文 cp932、韓文 euc_kr。不給就全部保留。
 
-  python3 dimec.py phrase  data.txt            -o PHRASE.DTB  [--charset big5eten]
+  python3 dimec.py phrase  data.txt            -o PHRASE.DTB  [--charset big5eten] [--limit 位元組 bytes]
   python3 dimec.py assoc   data.txt            -o ASSOC.DTB   [--charset big5eten] [--top 18]
   python3 dimec.py cin     cangjie.cin         -o CANGJIE.DTB [--charset big5eten] [--auto]
                            [--label 名稱] [--sellbl 選字]
@@ -21,6 +21,10 @@
 來源與授權：data.txt 是小麥注音（McBopomofo，MIT）的詞庫；SKK 辭書是 GPL-2.0 以上，
 轉出的字表也是 GPL；Mozc 辭書（BSD-3／IPAdic）散佈時須附上它的版權與免責聲明；
 Unihan 是 Unicode License v3。格式說明見 docs/TABLES.md。
+
+--limit 給空間小的平台用：單字全留，詞依分數由高到低收到這個大小為止；0 = 只留單字。
+--limit is for small platforms: every single character is kept, then words from the highest score
+down until the file reaches this size; 0 keeps single characters only.
 
 給 --charset 時，字會先經過那個編碼來回一次（例如 big5eten 的 ¥ -> ￥、cp932 的 〜 -> ～），
 同分的詞也照那個編碼的碼排序。所有字表的配方在 tools/mktables.py。
@@ -104,11 +108,28 @@ def cmd_phrase(a, cs):
         sc = max(-32767, min(32767, round(float(score) * 1000)))
         if best.get((ph, value), -99999) < sc:
             best[(ph, value)] = sc
+    if a.limit is not None:
+        best = trim(best, a.limit, cs)
     groups = defaultdict(list)
     for (ph, v), sc in best.items():
         groups[ph[0]].append((len(ph), ph[1:], -sc, cs.key(v), v))
     recs = {p: [(n, rest, -nsc, v) for n, rest, nsc, _, v in sorted(g)] for p, g in groups.items()}
     return F.write_phrase(recs, a.order)
+
+
+def trim(best, limit, cs):
+    """單字全留，詞依分數收到 limit 位元組為止
+    Keep every single character, then words by score until the file reaches limit bytes."""
+    size = lambda k: 4 + 2 * (len(k[0]) - 1) + 2 * len(F.units(k[1]))
+    keep = {k: sc for k, sc in best.items() if len(k[0]) == 1}
+    total = 64 + 8 * F.NPHONES + sum(map(size, keep))
+    words = sorted((k for k in best if len(k[0]) > 1), key=lambda k: (-best[k], k[0], cs.key(k[1])))
+    for k in words:
+        total += size(k)
+        if total > limit:
+            break
+        keep[k] = best[k]
+    return keep
 
 
 # ---------------------------------------------------------------- assoc
@@ -423,6 +444,7 @@ def main():
     ap.add_argument('-o', '--out', required=True)
     ap.add_argument('--be', action='store_true', help='big-endian (68k)')
     ap.add_argument('--charset', help='keep only what this codec can encode (big5eten, gb2312, cp932, euc_kr, ...)')
+    ap.add_argument('--limit', type=int, help='phrase: largest file size in bytes')
     ap.add_argument('--top', type=int, default=18)
     ap.add_argument('--auto', action='store_true')
     ap.add_argument('--label')

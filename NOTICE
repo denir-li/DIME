@@ -17,7 +17,7 @@ Third-party material in this repository
   These bitmaps remain under the OFL and are part of dime.prc.
 
 * docs/images/*.png, tests/**.png : screenshots of DIME running inside other software (FreeDOS, GRUB,
-  Haiku, EPOC, Palm OS and others).  The interfaces, icons and names of that software belong to
+  Haiku, EPOC, Palm OS, AlphaSmart NEO and others).  The interfaces, icons and names of that software belong to
   their respective owners and appear only to show DIME at work.
 
 * tools/extra.txt : a plain list of Han characters absent from Big5, compiled from the
@@ -59,6 +59,9 @@ Binary packages must carry the notices of the data they include.
   (https://github.com/scott0107000/Nightgazer-Bitmap); DotGothic16, OFL 1.1; DOSGothic, MIT
   (https://github.com/hurss/fonts); missing characters from GNU Unifont, OFL 1.1.
   Glyphs converted from BoutiqueBitmap or Cubic 11: SIL OFL 1.1.
+
+* AlphaSmart NEO applets: link the start-up code and system call stubs of the Betawise SDK, MIT,
+  Copyright (c) 2020 Alpaxo Software (https://github.com/betawise/betawise).
 
 Acknowledgements (ideas only, no code or data copied)
 -----------------------------------------------------
