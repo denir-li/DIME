@@ -32,6 +32,7 @@
 <tr><td align="center"><img src="docs/images/haiku-bopomofo.png" alt="Haiku" width="400"><br>Haiku</td><td align="center"><img src="docs/images/dos-edit.png" alt="DOS（FreeDOS EDIT）" width="400"><br>DOS（FreeDOS EDIT）</td></tr>
 <tr><td align="center"><img src="docs/images/uefi-candidates.png" alt="UEFI Shell" width="400"><br>UEFI Shell</td><td align="center"><img src="docs/images/epoc-candidates.png" alt="EPOC（Psion Series 5mx）" width="400"><br>EPOC（Psion Series 5mx）</td></tr>
 <tr><td align="center"><img src="docs/images/palmos-dialog.png" alt="Palm OS" width="240"><br>Palm OS</td><td align="center"><img src="docs/images/palmos-address.png" alt="Palm OS，送進通訊錄的字" width="240"><br>Palm OS，送進通訊錄的字</td></tr>
+<tr><td align="center"><img src="docs/images/palmos-dana-main.png" alt="AlphaSmart Dana（Palm OS 4.1）的 dime 主畫面" width="400"><br>AlphaSmart Dana（Palm OS 4.1）的 dime 主畫面</td><td align="center"><img src="docs/images/palmos-dana-memo.png" alt="AlphaSmart Dana，在記事本裡輸入" width="400"><br>AlphaSmart Dana，在記事本裡輸入</td></tr>
 <tr><td align="center"><img src="docs/images/neo-candidates.png" alt="AlphaSmart NEO 選字（MAME 模擬器）" width="400"><br>AlphaSmart NEO 選字（MAME 模擬器）</td><td align="center"><img src="docs/images/neo-associations.png" alt="AlphaSmart NEO 聯想詞（MAME 模擬器）" width="400"><br>AlphaSmart NEO 聯想詞（MAME 模擬器）</td></tr>
 </table>
 

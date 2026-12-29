@@ -37,6 +37,14 @@ Emulated Palm Vx (Palm OS 3.5.3) and Tungsten E2 (Palm OS 5.4.7).
 
 **AlphaSmart Dana**: dime uses the whole 560×160 screen, wide or tall, and takes the Dana's own keyboard. In a text field press the menu key and choose Edit → Keyboard. The `wTap` resource in `DimePad.rcp` declares the wide-screen support; the system centres the composing dialog itself. AlphaWord has no such menu item. Tested in emulation only (ROM 1.5).
 
+![The main screen of dime on a Dana: typing on its own keyboard and choosing a character (PHEM64 emulator, ROM 1.5)](../../docs/images/palmos-dana-main.png)
+
+*The main screen of dime on a Dana: typing on its own keyboard and choosing a character (PHEM64 emulator, ROM 1.5)*
+
+![Typing into Memo Pad on a Dana with the composing dialog; the Chinese text in the memo is shown by DTRE (PHEM64 emulator)](../../docs/images/palmos-dana-memo.png)
+
+*Typing into Memo Pad on a Dana with the composing dialog; the Chinese text in the memo is shown by DTRE (PHEM64 emulator)*
+
 The approach for 3.5 to 4.x follows the idea of PalmIME (PIL forum, 2002–2003), which also replaced the keyboard dialog.  PalmIME states no licence, so none of its code is used here; this was written separately from the public Palm OS SDK.
 
 **On-screen keyboard**: both DIME's main screen and the system mode dialog have a 4×12 keyboard (13 px per key, 156 px wide), so you can type without Graffiti or an external keyboard:

@@ -36,6 +36,14 @@ Palm OS 3.5 以上的 68k 程式（不支援 3.5 以下；作者的真機是 TRG
 
 **AlphaSmart Dana**：dime 用滿整個 560×160 畫面，橫式、直式都可以，也接受 Dana 的實體鍵盤。在文字欄位按選單鍵，選 Edit → Keyboard 叫出來。寬螢幕支援是由 `DimePad.rcp` 裡的 `wTap` 資源宣告，組字對話框由系統自己置中。AlphaWord 沒有這個選單項目。只在模擬器測過（ROM 1.5）。
 
+![Dana 的 dime 主畫面，用實體鍵盤打字、選字（PHEM64 模擬器，ROM 1.5）](../../docs/images/palmos-dana-main.png)
+
+*Dana 的 dime 主畫面，用實體鍵盤打字、選字（PHEM64 模擬器，ROM 1.5）*
+
+![在 Dana 的記事本裡用組字對話框輸入；記事本裡的中文由 DTRE 顯示（PHEM64 模擬器）](../../docs/images/palmos-dana-memo.png)
+
+*在 Dana 的記事本裡用組字對話框輸入；記事本裡的中文由 DTRE 顯示（PHEM64 模擬器）*
+
 3.5～4.x 的做法參考了 PalmIME（PIL 討論區，2002–2003）的概念：PalmIME 換掉的也是鍵盤對話框。PalmIME 沒有明定授權，所以這裡沒有使用它的任何程式碼，是依公開的 Palm OS SDK 另外寫的。
 
 **螢幕鍵盤**：dime 主畫面和系統模式對話框都有 4×12 的螢幕鍵盤（單格 13 px，寬 156 px），不需要 Graffiti 或外接鍵盤就能打字：
