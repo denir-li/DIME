@@ -33,7 +33,7 @@ m68k 的相對跳躍只有 ±32 KB，dime 約 39 KB（`-Os`：前端 17 KB、核
 |---|---|---|---|
 | Handera 330 | 3.5 | 240×320（Handera 自己的 VGA 延伸） | 可以跑；目前畫面固定用 160×160 的區域 |
 | TRGpro | 3.5.x（ROM 內是 3.5.0 加 3.5.2 更新；作者的真機跑 3.5.3） | 160×160 | 目標機種；沒有在 Cloudpilot 上開機成功（見下） |
-| AlphaSmart Dana | 4.x | 560×160，全鍵盤 | 可以跑，但只用 160 寬；要加 `'wTap' 1000` 資源（值 1：宣告支援寬螢幕）並改用 `WinGetDisplayExtent` 取寬度 |
+| AlphaSmart Dana | 4.x | 560×160，全鍵盤 | 可用滿整個畫面，橫式、直式皆可：以 `'wTap' 1000` 資源（值 1）宣告支援寬螢幕，用 `WinGetDisplayExtent` 取寬度 |
 
 ## 參考專案筆記（只看概念，不用程式碼）
 
@@ -63,7 +63,7 @@ CloudpilotEmu 原生版 + Handera 330 ROM；步驟與截圖見 [tests/palm/READM
 另外補了圖示：`icon.bmp`（32x22）和 `smallicon.bmp`（15x9），由 `DimePad.rcp` 的 `ICON` / `SMALLICON` 編進 dime.prc（tAIB 1000、1001）；之前沒有圖示，啟動器會用預設圖示。
 
 **螢幕大小**：`AppStart` 用 `WinGetDisplayExtent` 取得實際螢幕大小，主畫面的寬度和底部列的位置都跟著它走（螢幕鍵盤置中、記事本與底部列用滿寬）；螢幕比 160x160 大時，表單用 `WinSetBounds` 撐滿，系統模式的 160x160 對話框置中。160x160 的機器（TRGpro、一般 Palm）完全不走這段，行為不變（在 Handera 330 模擬器上確認過沒有退步）。
-- **Dana（560x160）**：這是預期可用的路徑，但 **尚未驗證**：CloudpilotEmu 沒有 Dana 這個裝置（dana.rom 開不了），所以只有程式碼層面的修改，沒跑過。需要真機或別的模擬器確認。
+- **Dana（560x160）**：0.95 起可用，橫式、直式皆可，在 PHEM64 與 DANA-emu 上以 ROM 1.5 測過（CloudpilotEmu 沒有 Dana）。尚未在真機上測試。
 - **Handera 330 的 240x320**：Handera 在相容模式下把 160x160 的畫面放大顯示，`WinGetDisplayExtent` 仍回報 160x160，所以現在還是 160x160。要用滿原生解析度得呼叫 TRG 自己的 VGA API（HandEra SDK），我手邊沒有那份 SDK，所以沒做；這不影響 TRGpro（本身就是 160x160）。
 
 ## Palm Vx 3.5.3 + GBKOS 的 ROM（vx-gbkos.rom）

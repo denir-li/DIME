@@ -30,7 +30,7 @@ HandEra 330 (ROM 3.5.2, 240x320), with `dime.prc` and the CP950 / GLYPH / PHRASE
 | palm-h330-sysmode-dialog.png | System mode: tapping the keyboard button in Memo Pad opens the full-screen dime dialog |
 | palm-h330-sysmode-memo-big5.png | After Done, the memo receives Big5 A5 78 (shown as 「¥x」 by the English ROM) |
 
-Not verified: the real 160×160 layout, a real TRGpro, actual typing with `/K2` (Hsu), [祐] (the ASCII mark), the 示右 fallback, Dana, TRGpro (the emulator will not start it, see [docs/PALM-BUILD.md](../../docs/PALM-BUILD.md)), and real hardware.
+Not verified: the real 160×160 layout, a real TRGpro, actual typing with `/K2` (Hsu), [祐] (the ASCII mark), the 示右 fallback, TRGpro (the emulator will not start it, see [docs/PALM-BUILD.md](../../docs/PALM-BUILD.md)), and real hardware.
 
 ## The crash found
 

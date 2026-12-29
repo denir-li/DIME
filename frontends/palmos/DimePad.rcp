@@ -116,6 +116,13 @@ BEGIN
     BUTTONS "OK"
 END
 
+// AlphaSmart Dana：宣告支援 560x160 寬螢幕。沒有它，系統會把 dime 當成 160x160 的舊程式置中並畫上兩條
+// 邊線；叫出組字對話框時，邊線會留在原程式的畫面上。其他機種不理會這個資源。
+// AlphaSmart Dana: we support its 560x160 screen.  Without this the system treats dime as an old
+// 160x160 program, centred between two lines, and the lines stay on the caller's screen after the
+// composing dialog closes.  Other devices ignore the resource.
+HEX "wTap" ID 1000 0x00 0x00 0x00 0x01
+
 VERSION ID 1 "0.9"
 ICON "icon.bmp"
 SMALLICON "smallicon.bmp"

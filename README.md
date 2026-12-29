@@ -6,7 +6,7 @@
 A cross-platform CJK input method: one portable C core plus a thin frontend for each platform.
 Together with the [DTRE](https://github.com/denir-li/dtre) text rendering engine it makes up the Denir CJK System.
 
-> **Work in progress (0.94).** **Only the AlphaSmart NEO frontend has been used on real hardware**;
+> **Work in progress (0.95).** **Only the AlphaSmart NEO frontend has been used on real hardware**;
 > the other platforms have been tested in emulators and on the host only.
 
 ## Why
@@ -54,7 +54,7 @@ Each frontend's README has more.
 | libpayload (coreboot) | [`frontends/libpayload`](frontends/libpayload/README.md) | QEMU, 32-bit x86 | Chinese characters need a framebuffer |
 | Haiku | [`frontends/haiku`](frontends/haiku/README.md) | QEMU (R1/beta5, R1/beta6) | The built-in font lacks some Han-Nom characters |
 | EPOC ER3, ER4, ER5 | [`frontends/epoc`](frontends/epoc/README.md) | MAME (Series 5mx, Revo, OsariS, Series 5) | The FEP works on ER5 only; other releases use a pop-up window |
-| Palm OS 3.5 to 5.x | [`frontends/palmos`](frontends/palmos/README.md) | CloudpilotEmu | Nothing below 3.5; on Palm OS 5, system mode reacts only to the keyboard buttons |
+| Palm OS 3.5 to 5.x | [`frontends/palmos`](frontends/palmos/README.md) | CloudpilotEmu, PHEM64 | Nothing below 3.5; on Palm OS 5, system mode reacts only to the keyboard buttons |
 | AlphaSmart NEO | [`frontends/neo`](frontends/neo/README.md) | Real hardware (System 3.2), MAME (original firmware 3.15) | Types into its own editor only; smaller dictionary |
 
 Options are set differently on each platform; see the README of its frontend, available in English and Traditional Chinese.

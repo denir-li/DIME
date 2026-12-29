@@ -6,7 +6,7 @@
 跨平台的中日韓輸入法：一份可攜的 C 核心，加上各平台的前端。和顯示層 [DTRE](https://github.com/denir-li/dtre)
 合稱 Denir CJK System（祐外掛中日韓系統）。
 
-> **開發中（0.94）**：**只有 AlphaSmart NEO 在實機上用過**，其他平台目前只在模擬器和主機上測過。
+> **開發中（0.95）**：**只有 AlphaSmart NEO 在實機上用過**，其他平台目前只在模擬器和主機上測過。
 
 ## 為什麼做
 
@@ -48,7 +48,7 @@
 | libpayload（coreboot） | [`frontends/libpayload`](frontends/libpayload/README.zh-TW.md) | QEMU（32 位元 x86） | 漢字需要 framebuffer |
 | Haiku | [`frontends/haiku`](frontends/haiku/README.zh-TW.md) | QEMU（R1/beta5、R1/beta6） | 內建字型缺部分喃字 |
 | EPOC ER3、ER4、ER5 | [`frontends/epoc`](frontends/epoc/README.zh-TW.md) | MAME（Series 5mx、Revo、OsariS、Series 5） | FEP 只支援 ER5，其他用彈出視窗 |
-| Palm OS 3.5～5.x | [`frontends/palmos`](frontends/palmos/README.zh-TW.md) | CloudpilotEmu | 3.5 以下不支援；OS 5 的系統模式只在點鍵盤鈕時有作用 |
+| Palm OS 3.5～5.x | [`frontends/palmos`](frontends/palmos/README.zh-TW.md) | CloudpilotEmu、PHEM64 | 3.5 以下不支援；OS 5 的系統模式只在點鍵盤鈕時有作用 |
 | AlphaSmart NEO | [`frontends/neo`](frontends/neo/README.zh-TW.md) | 實機（System 3.2）、MAME（原廠韌體 3.15） | 只在自己的編輯器裡輸入；詞庫較小 |
 
 設定方式因平台而異，見各前端的 README。`docs/` 和 `tests/` 的文件也有中英兩種版本。

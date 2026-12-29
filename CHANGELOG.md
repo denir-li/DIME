@@ -1,11 +1,17 @@
 <!-- SPDX-License-Identifier: Apache-2.0 OR BSD-2-Clause-Patent -->
 # 版本說明 / Changelog
 
-## 未發佈 / Unreleased
+## 0.95：支援 AlphaSmart NEO 與 Dana / AlphaSmart NEO and Dana
 - 新前端：AlphaSmart NEO，含注音輸入與編輯器（`frontends/neo`），在 MAME 以原廠韌體測試。
   New frontend: AlphaSmart NEO, with Bopomofo input and an editor (`frontends/neo`), tested on the original firmware in MAME.
 - `dimec.py phrase --limit`：單字全留、詞依詞頻收到指定大小，給空間小的平台用。
   `dimec.py phrase --limit` keeps all single characters and then words by frequency up to a size, for small platforms.
+- `dime.prc` 宣告支援寬螢幕：主畫面用滿 560×160（直式也可以），組字對話框關閉後不再留下兩條直線。其他機種不受影響。
+  `dime.prc` declares wide-screen support: the main screen fills 560×160 (tall mode too), and closing the composing
+  dialog no longer leaves two vertical lines.  Other devices are unaffected.
+- 在模擬的 Dana（PHEM64、DANA-emu，ROM 1.5）上測過實體鍵盤、螢幕鍵盤、系統模式、軟重設、直式畫面；TRGpro、Palm Vx、HandEra 330 重測過。
+  Tested on an emulated Dana (PHEM64 and DANA-emu, ROM 1.5): its keyboard, the on-screen keyboard, System Mode, soft reset and tall mode; retested on
+  TRGpro, Palm Vx and HandEra 330.
 
 ## 0.94：和 DTRE 對齊 / in step with DTRE
 - README 寫明 DIME 和 DTRE 合稱 Denir CJK System，並補上 DTRE 的連結與各平台的搭配方式。

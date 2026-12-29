@@ -1220,6 +1220,7 @@ static void KbdLaunch(KbdParam *p)
     FormType *prev = FrmGetActiveForm(), *f;
     EventType e;
     Err err;
+    UInt32 scrn;
     p->result = kResAbc;                        /* 失敗時改用原本的鍵盤 / fall back */
     if (AppStart() != errNone) { Cleanup(GetApp()); return; }
     a = GetApp();
@@ -1227,7 +1228,9 @@ static void KbdLaunch(KbdParam *p)
     a->top = 14; a->bottom = 142; a->width = 160;   /* 全螢幕對話框，寬度剛好放下 12 欄鍵盤 / full-screen so the 12-column keyboard fits */
     f = FrmInitForm(KbdForm);
     if (a->utf8) FrmSetTitle(f, "dime (UTF-8)");
-    if (OneToOne()) {                           /* 大螢幕上把 160x160 的對話框放在中間 / centre the dialog on a wide display */
+    /* AlphaSmart Dana（特徵 'WTAP' 2）自己會把 160x160 的表單置中，再移一次會位移兩倍
+     * AlphaSmart Dana (feature 'WTAP' 2) centres 160x160 forms by itself; moving it too would shift it twice */
+    if (FtrGet('WTAP', 2, &scrn) != errNone && OneToOne()) {   /* 大螢幕上把 160x160 的對話框放在中間 / centre the dialog on a wide display */
         Coord dw = 160, dh = 160;
         WinGetDisplayExtent(&dw, &dh);
         if (dw > 160) {

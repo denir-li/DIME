@@ -33,7 +33,7 @@ If the core grows, each segment still has a limit of 32 KB; beyond that, the cor
 |---|---|---|---|
 | HandEra 330 | 3.5 | 240×320 (HandEra's own VGA extension) | Works; the screen currently uses a 160×160 area |
 | TRGpro | 3.5.x (the ROM has 3.5.0 plus the 3.5.2 update; the author's device runs 3.5.3) | 160×160 | The target; did not boot in Cloudpilot at first (see below) |
-| AlphaSmart Dana | 4.x | 560×160, full keyboard | Would run, but use only 160 of the width; needs a `'wTap' 1000` resource (value 1: declares wide-screen support) and `WinGetDisplayExtent` for the width |
+| AlphaSmart Dana | 4.x | 560×160, full keyboard | Works on the whole screen, wide or tall: the `'wTap' 1000` resource (value 1) declares wide-screen support, and `WinGetDisplayExtent` gives the width |
 
 ## Notes on reference projects (ideas only, no code used)
 
@@ -64,7 +64,7 @@ Icons were added too: `icon.bmp` (32x22) and `smallicon.bmp` (15x9), compiled in
 
 **Screen size**: `AppStart` gets the real size with `WinGetDisplayExtent`, and the width of the main screen and the position of the bottom line follow it (keyboard centred, memo pad and bottom line at full width).  On screens larger than 160x160 the form is stretched with `WinSetBounds`, and the 160x160 dialog of system mode is centred.  Devices with 160x160 (TRGpro and ordinary Palms) never take this path and behave as before (confirmed on an emulated HandEra 330).
 
-- **Dana (560x160)**: this is expected to work but is **not verified**: CloudpilotEmu has no Dana (dana.rom does not boot), so it is a code change that has never run.  A real device or another emulator is needed.
+- **Dana (560x160)**: works since 0.95, wide or tall, tested with ROM 1.5 in PHEM64 and DANA-emu (CloudpilotEmu has no Dana).  Not yet tested on a real one.
 - **240x320 of the HandEra 330**: in compatibility mode HandEra enlarges a 160x160 screen and `WinGetDisplayExtent` still reports 160x160, so it remains 160x160.  Using the full native resolution needs TRG's own VGA API (the HandEra SDK), which is not at hand, so it was not done; this does not affect the TRGpro (160x160 anyway).
 
 ## The Palm Vx 3.5.3 + GBKOS ROM (vx-gbkos.rom)
