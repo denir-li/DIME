@@ -30,7 +30,7 @@ Handera 330（ROM 3.5.2，240x320）。`dime.prc` + CP950 / GLYPH / PHRASE / ASS
 | palm-h330-sysmode-dialog.png | 系統模式：記事本裡點鍵盤鈕，跳出全螢幕 dime 對話框 |
 | palm-h330-sysmode-memo-big5.png | 對話框 Done 後，備忘錄收到 Big5 A5 78（英文 ROM 顯示成「¥x」）|
 
-未驗證： 160×160 的實機版面、TRGpro 真機、 `/K2`（許氏）實際打字、[祐]（ASCII）、示右後備、TRGpro（模擬器開不起來，見 docs/PALM-BUILD.zh-TW.md）、真機。
+當時未驗證：160×160 的實機版面、`/K2`（許氏）實際打字、[祐]（ASCII）、示右後備、TRGpro（當時模擬器還開不起來）、真機。之後已在模擬的 TRGpro 上測過（見 [docs/PALM-BUILD.zh-TW.md](../../docs/PALM-BUILD.zh-TW.md)）；TRGpro 真機仍未測。
 
 ## 這次抓到的當機
 

@@ -123,7 +123,7 @@ END
 // composing dialog closes.  Other devices ignore the resource.
 HEX "wTap" ID 1000 0x00 0x00 0x00 0x01
 
-VERSION ID 1 "0.9"
+VERSION ID 1 "0.95"
 ICON "icon.bmp"
 SMALLICON "smallicon.bmp"
 APPLICATIONICONNAME ID 1000 "dime"

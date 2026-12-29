@@ -2,7 +2,7 @@
 ; 字表、編碼表、點陣字、設定檔只裝一份在 \System\Fep\，DIME.FEP 和 DIMEPOP 共用
 ; tables, font and DIME.CFG are installed once in \System\Fep\ and shared by DIME.FEP and DIMEPOP
 &EN
-#{"dime"},(0x0D1E0001),0,89,0
+#{"dime"},(0x0D1E0001),0,95,0
 "DIME.FEP"-"!:\System\Fep\DIME.FEP"
 "PHRASE.DTB"-"!:\System\Fep\PHRASE.DTB"
 "ASSOC.DTB"-"!:\System\Fep\ASSOC.DTB"

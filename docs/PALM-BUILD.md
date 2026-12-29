@@ -32,7 +32,7 @@ If the core grows, each segment still has a limit of 32 KB; beyond that, the cor
 | Model | Palm OS | Screen | Status |
 |---|---|---|---|
 | HandEra 330 | 3.5 | 240×320 (HandEra's own VGA extension) | Works; the screen currently uses a 160×160 area |
-| TRGpro | 3.5.x (the ROM has 3.5.0 plus the 3.5.2 update; the author's device runs 3.5.3) | 160×160 | The target; did not boot in Cloudpilot at first (see below) |
+| TRGpro | 3.5.x (the ROM has 3.5.0 plus the 3.5.2 update; the author's device runs 3.5.3) | 160×160 | The target; tested on an emulated TRGpro (Cloudpilot needs added hardware definitions, see below), not yet on real hardware |
 | AlphaSmart Dana | 4.x | 560×160, full keyboard | Works on the whole screen, wide or tall: the `'wTap' 1000` resource (value 1) declares wide-screen support, and `WinGetDisplayExtent` gives the width |
 
 ## Notes on reference projects (ideas only, no code used)

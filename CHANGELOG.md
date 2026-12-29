@@ -12,6 +12,8 @@
 - 在模擬的 Dana（PHEM64、DANA-emu，ROM 1.5）上測過實體鍵盤、螢幕鍵盤、系統模式、軟重設、直式畫面；TRGpro、Palm Vx、HandEra 330 重測過。
   Tested on an emulated Dana (PHEM64 and DANA-emu, ROM 1.5): its keyboard, the on-screen keyboard, System Mode, soft reset and tall mode; retested on
   TRGpro, Palm Vx and HandEra 330.
+- `dime.prc` 和 `dime.sis` 的版本號改成 0.95；更新 TRGpro 模擬的舊說明。
+  `dime.prc` and `dime.sis` now carry version 0.95; outdated notes on emulating the TRGpro are updated.
 
 ## 0.94：和 DTRE 對齊 / in step with DTRE
 - README 寫明 DIME 和 DTRE 合稱 Denir CJK System，並補上 DTRE 的連結與各平台的搭配方式。
